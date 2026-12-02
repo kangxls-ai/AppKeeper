@@ -27,7 +27,7 @@ internal sealed partial class MacWindow : Window
     private readonly TextBox query=new(){Watermark="搜索应用、拼音或首字母",MinHeight=40,MaxLength=256};
     private readonly WrapPanel tags=new(){Orientation=Orientation.Horizontal};
     private readonly WrapPanel tiles=new(){Orientation=Orientation.Horizontal};
-    private readonly StackPanel recentBar=new(){Orientation=Orientation.Horizontal,Spacing=6};
+    private readonly UniformGrid recentBar=new(){Columns=8,Rows=2};
     private readonly StackPanel searchBar=new(){Orientation=Orientation.Horizontal,Spacing=5};
     private readonly TextBlock pageNumber=new();
     private Button? backGroup;
@@ -144,7 +144,7 @@ internal sealed partial class MacWindow : Window
         }
         var header=new WrapPanel{Orientation=Orientation.Horizontal};header.Children.Add(T("快捷应用",24));header.Children.Add(B("＋ 添加",()=>_=Safe(AddEntry)));header.Children.Add(B("重新扫描",()=>_=ScanApps()));header.Children.Add(B("清理历史",()=>_=Safe(ClearQuickHistory)));
         searchBar.Children.Clear();foreach(var q in state.Data.SearchHistory){var button=B(q,()=>query.Text=q);var menu=new ContextMenu();menu.Items.Add(Menu("清除此条",()=>{QuickHistory.RemoveSearch(state.Data,q);state.Save();Apps();}));button.ContextMenu=menu;searchBar.Children.Add(button);}
-        recentBar.Children.Clear();foreach(var entry in QuickHistory.Entries(state.Data)){var button=B((state.Data.PinnedEntries.Contains(entry.Id)?"📌 ":"")+entry.Name,()=>Open(entry));button.ContextMenu=EntryMenu(entry);recentBar.Children.Add(button);}
+        RenderRecentBar();
         tags.Children.Clear();foreach(var slot in MacLauncher.Tags(state))
         {
             var b=B(slot.Label,()=>{tag=slot.Name;folder=null;page=0;Apps();});b.Background=tag==slot.Name?Soft:null;
@@ -164,7 +164,7 @@ internal sealed partial class MacWindow : Window
         tags.Children.Add(B("＋ 标签",()=>_=Safe(async()=>{var name=await Prompt("标签名称（最多 24 字）");if(name==null)return;if(!Layout.IsTagName(name)||state.Data.Tags.Contains(name))throw new ArgumentException("标签名称无效或已存在。");state.Data.Tags.Add(name);Layout.EnsureTagOrders(state.Data);state.Save();Apps();})));
         var paging=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,HorizontalAlignment=HorizontalAlignment.Center};paging.Children.Add(B("‹",()=>{page=Math.Max(0,page-1);RenderTiles();}));paging.Children.Add(pageNumber);paging.Children.Add(B("›",()=>{page++;RenderTiles();}));
         gridViewport.Content=tiles;
-        var layout=new DockPanel{Background=Brushes.Transparent};var top=Stack(header,query,new ScrollViewer{Content=searchBar,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto},T("最近打开 · 右键锁定",12),new ScrollViewer{Content=recentBar,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto},tags);DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
+        var layout=new DockPanel{Background=Brushes.Transparent};var top=Stack(header,query,new ScrollViewer{Content=searchBar,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto},T("最近打开 · 锁定优先 · 最多 16 项",12),recentBar,tags);DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
         backGroup=B("‹ 返回应用页",()=>{folder=null;RenderTiles();});backGroup.IsVisible=folder.HasValue;
         var footer=Stack(backGroup,T("每页 50 个 · 上下滚动 · 左右滑动翻页",11),paging);DockPanel.SetDock(footer,Dock.Bottom);layout.Children.Add(footer);layout.Children.Add(gridViewport);host.Content=layout;gesture.Reset();RenderTiles();
     }
@@ -192,7 +192,7 @@ internal sealed partial class MacWindow : Window
         var scope=PinScope;var pinned=MacLauncher.Pins(state,scope).Contains(entry.Id);
         menu.Items.Add(Menu(pinned?"再次置顶（排第一）":"置顶入口",()=>{MacLauncher.Pin(state,scope,entry.Id,true);page=0;RenderTiles();}));
         if(pinned)menu.Items.Add(Menu("取消置顶",()=>{MacLauncher.Pin(state,scope,entry.Id,false);RenderTiles();}));
-        menu.Items.Add(Menu(state.Data.PinnedEntries.Contains(entry.Id)?"取消锁定":"锁定常用",()=>{if(!state.Data.PinnedEntries.Remove(entry.Id))state.Data.PinnedEntries.Add(entry.Id);state.Save();Apps();}));
+        menu.Items.Add(Menu(state.Data.PinnedEntries.Contains(entry.Id)?"取消锁定":"锁定常用",()=>{if(!state.Data.PinnedEntries.Remove(entry.Id)){if(state.Data.PinnedEntries.Count>=QuickHistory.DisplayLimit)throw new ArgumentException("最多锁定 16 个入口，请先取消一个锁定。");state.Data.PinnedEntries.Add(entry.Id);}state.Save();Apps();}));
         menu.Items.Add(Menu("清除此条访问记录",()=>{QuickHistory.RemoveVisit(state.Data,entry.Id);state.Save();Apps();}));
         menu.Items.Add(Menu("重命名",()=>_=Safe(async()=>{var name=await Prompt("入口名称",entry.Name);if(!string.IsNullOrWhiteSpace(name)){entry.Name=name.Trim();state.Save();Apps();}})));
         foreach(var name in state.Data.Tags)menu.Items.Add(Menu((entry.Tags.Contains(name)?"✓ ":"")+name,()=>{if(entry.Tags.Contains(name))Layout.UnassignTag(state.Data,entry,name);else Layout.AssignTag(state.Data,entry,name);state.Save();Apps();}));
@@ -229,6 +229,7 @@ internal sealed partial class MacWindow : Window
         await ActivationSmoke();
         await DockSmoke();
         await ChatInputSmoke();
+        await RecentBarSmoke();
         foreach(var width in new[]{1000,360,300})
         {
             Width=width;Height=720;await Task.Delay(150);

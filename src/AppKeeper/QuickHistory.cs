@@ -8,6 +8,7 @@ internal static class QuickHistory
 {
     public const int SearchLimit = 10;
     public const int EntryLimit = 20;
+    public const int DisplayLimit = 16;
     public const int QueryLimit = 256;
 
     public static void RecordSearch(Library data, string value)
@@ -51,6 +52,6 @@ internal static class QuickHistory
     {
         var entries = data.Entries.ToDictionary(entry => entry.Id);
         return data.PinnedEntries.Concat(data.RecentEntries).Distinct()
-            .Where(entries.ContainsKey).Take(EntryLimit).Select(id => entries[id]);
+            .Where(entries.ContainsKey).Take(DisplayLimit).Select(id => entries[id]);
     }
 }

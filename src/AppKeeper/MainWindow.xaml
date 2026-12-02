@@ -101,10 +101,10 @@
                         <StackPanel x:Name="SearchHistoryBar" Orientation="Horizontal"/>
                     </ScrollViewer>
                 </Grid>
-                <ScrollViewer Grid.Row="2" Margin="0,6,0,0" HorizontalScrollBarVisibility="Auto"
-                              VerticalScrollBarVisibility="Disabled" AutomationProperties.Name="最近访问">
-                    <StackPanel x:Name="RecentEntriesBar" Orientation="Horizontal"/>
-                </ScrollViewer>
+                <StackPanel Grid.Row="2" Margin="0,6,0,0" AutomationProperties.Name="最近访问">
+                    <TextBlock x:Name="RecentEntriesHint" FontSize="11" Foreground="{StaticResource Secondary}" Margin="0,0,0,3"/>
+                    <UniformGrid x:Name="RecentEntriesBar" Columns="8" Rows="2"/>
+                </StackPanel>
                 <DockPanel Grid.Row="3" Margin="0,8,0,0" LastChildFill="True">
                     <Button Content="＋ 标签" Click="CreateTag" DockPanel.Dock="Right" Padding="8,4"
                             VerticalAlignment="Top" Margin="7,0,0,0"/>
@@ -161,7 +161,8 @@
             </Grid>
                 </Grid>
             </Grid>
-            <WrapPanel Grid.Row="2" HorizontalAlignment="Center" Margin="5,4,5,2" ContextMenu="{StaticResource DeveloperCreditMenu}">
+            <Viewbox Grid.Row="2" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" Margin="5,4,20,2">
+            <StackPanel Orientation="Horizontal" ContextMenu="{StaticResource DeveloperCreditMenu}">
                 <TextBox Text="开发者 小李鱼 · 来信建议：" Style="{x:Null}" IsReadOnly="True" IsReadOnlyCaretVisible="False"
                          FontSize="11" Foreground="{StaticResource Secondary}" Background="Transparent" BorderThickness="0" Padding="0"
                          Height="18" VerticalContentAlignment="Center" ContextMenu="{StaticResource DeveloperCreditMenu}"
@@ -170,7 +171,11 @@
                     <Hyperlink NavigateUri="mailto:kangxls@gmail.com" RequestNavigate="OpenDeveloperEmail" Foreground="{StaticResource Secondary}"
                                ToolTip="点击打开默认邮件应用；右键复制邮箱">kangxls@gmail.com</Hyperlink>
                 </TextBlock>
-            </WrapPanel>
+                <TextBox x:Name="RuntimeVersionLabel" Style="{x:Null}" IsReadOnly="True" IsReadOnlyCaretVisible="False" FontSize="11"
+                         Foreground="{StaticResource Secondary}" Background="Transparent" BorderThickness="0" Padding="0" Height="18"
+                         VerticalContentAlignment="Center" ContextMenu="{StaticResource DeveloperCreditMenu}" ToolTip="当前运行版本"/>
+            </StackPanel>
+            </Viewbox>
             <Thumb x:Name="ResizeThumb" Grid.Row="1" Grid.RowSpan="2" HorizontalAlignment="Right" VerticalAlignment="Bottom" Width="17" Height="17" Cursor="SizeNWSE"
                    DragDelta="ResizeWindow" DragCompleted="FinishResize" AutomationProperties.Name="调整窗口大小">
                 <Thumb.Template>

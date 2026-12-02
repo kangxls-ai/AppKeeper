@@ -210,7 +210,7 @@ internal static class SelfTest
             data.SearchHistory.Count(query => query.Equals("test 22", StringComparison.OrdinalIgnoreCase)) == 1,
             "search history recency, limit and deduplication");
         Check(data.RecentEntries.Count == 20 && !data.RecentEntries.Contains(pinned.Id) &&
-            QuickHistory.Entries(data).First() == pinned && QuickHistory.Entries(data).Count() == 20,
+            QuickHistory.Entries(data).First() == pinned && QuickHistory.Entries(data).Count() == 16,
             "pinned entry stays visible as visits expire");
         QuickHistory.RecordVisit(data, data.Entries[10].Id);
         Check(QuickHistory.Entries(data).ElementAt(1).Id == data.Entries[10].Id, "revisit moves recent entry forward");
@@ -222,7 +222,7 @@ internal static class SelfTest
             restored.RecentEntries.SequenceEqual(data.RecentEntries) && restored.PinnedEntries.SequenceEqual(data.PinnedEntries),
             "history and fixed entries round trip");
         Layout.Remove(restored, restored.Entries[0]);
-        Check(restored.PinnedEntries.Count == 0 && QuickHistory.Entries(restored).Count() == 20, "remove stale pin");
+        Check(restored.PinnedEntries.Count == 0 && QuickHistory.Entries(restored).Count() == 16, "remove stale pin");
 
         var kept = restored.RecentEntries[0];
         var removed = restored.RecentEntries[1];

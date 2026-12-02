@@ -67,22 +67,22 @@ public partial class MainWindow
     {
         RecentEntriesBar.Children.Clear();
         var entries = QuickHistory.Entries(app.Data).ToArray();
-        RecentEntriesBar.Children.Add(StripLabel("最近访问", entries.Length == 0));
+        RecentEntriesHint.Text=entries.Length==0?"最近访问 · 暂无":"最近访问 · 锁定优先 · 最多 16 项";
+        RecentEntriesBar.Rows=entries.Length>8?2:1;RecentEntriesBar.Height=entries.Length==0?0:RecentEntriesBar.Rows*32;
         foreach (var entry in entries)
         {
             var pinned = app.Data.PinnedEntries.Contains(entry.Id);
             var button = StripButton(entry.Name, pinned);
-            var content = new StackPanel { Orientation = Orientation.Horizontal };
-            var icon = new Viewbox { Width = 22, Height = 22, Margin = new Thickness(0, 0, 5, 0), Child = CreateTileIcon(entry) };
+            var content = new Grid();content.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});content.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(1,GridUnitType.Star)});
+            var icon = new Viewbox { Width = 16, Height = 16, Child = CreateTileIcon(entry) };
             content.Children.Add(icon);
-            content.Children.Add(StripText(entry.Name));
-            if (pinned)
+            var name=StripText((pinned?"📌 ":"")+entry.Name);name.Margin=new Thickness(4,0,0,0);Grid.SetColumn(name,1);content.Children.Add(name);
+            button.Padding=new Thickness(1);button.Margin=new Thickness(1);button.Height=28;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+            button.SizeChanged+=(_,_)=>
             {
-                var pin = StripText("\uE718");
-                pin.FontFamily = new FontFamily("Segoe MDL2 Assets");
-                pin.Margin = new Thickness(4, 0, 0, 0);
-                content.Children.Add(pin);
-            }
+                var compact=button.ActualWidth<72;name.Visibility=compact?Visibility.Collapsed:Visibility.Visible;
+                icon.HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Left;Grid.SetColumnSpan(icon,compact?2:1);
+            };
             button.Content = content;
             button.ToolTip = $"{entry.Name}\n右键{(pinned ? "取消锁定" : "锁定到最近访问")}";
             AutomationProperties.SetName(button, pinned ? $"{entry.Name}，已锁定" : entry.Name);
@@ -144,9 +144,9 @@ public partial class MainWindow
         if (!app.Data.Entries.Any(entry => entry.Id == id))
             return;
         var pinned = app.Data.PinnedEntries.Contains(id);
-        if (!pinned && app.Data.PinnedEntries.Count >= QuickHistory.EntryLimit)
+        if (!pinned && app.Data.PinnedEntries.Count >= QuickHistory.DisplayLimit)
         {
-            app.Error($"最多锁定 {QuickHistory.EntryLimit} 个入口，请先取消一个锁定。");
+            app.Error($"最多锁定 {QuickHistory.DisplayLimit} 个入口，请先取消一个锁定。");
             return;
         }
         app.Commit(data =>

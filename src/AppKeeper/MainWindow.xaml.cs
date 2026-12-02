@@ -54,6 +54,7 @@ public partial class MainWindow : Window
     {
         this.app = app;
         InitializeComponent();
+        RuntimeVersionLabel.Text=" · v"+RunningVersion;
         PigeonUnreadHost.Content = pigeonUnreadBadge;
         UpdatePigeonUnread();
         Title = ProductTitle.Text = app.ProductName;
