@@ -17,6 +17,7 @@ internal sealed partial class MacWindow : Window
 {
     private readonly MacState state;
     private readonly PigeonService pigeon;
+    private TextBlock? pigeonConnectionNotice;
     private readonly AgendaStore agenda;
     private readonly AgendaLanSync sync;
     private readonly ContentControl host=new();

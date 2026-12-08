@@ -45,7 +45,7 @@ internal sealed partial class MacWindow
         peer=null;peerList=new StackPanel{Spacing=7};chatHost=new ContentControl{Content=T("选择一台电脑查看消息；打开菜单不会清除未读。",14)};
         var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));
         // Keep both columns reachable on narrow windows using a wrapping stack instead of compressing the conversation.
-        var content=new StackPanel{Spacing=14};content.Children.Add(T("飞鸽传书",24));content.Children.Add(toolbar);
+        var content=new StackPanel{Spacing=14};content.Children.Add(T("飞鸽传书",24));content.Children.Add(toolbar);pigeonConnectionNotice=T("",12);content.Children.Add(pigeonConnectionNotice);
         if(Bounds.Width<650){content.Children.Add(peerList);content.Children.Add(chatHost);}else{var layout=new Grid{ColumnDefinitions=new ColumnDefinitions("175,*")};peerList.Margin=new Thickness(0,0,14,0);layout.Children.Add(peerList);Grid.SetColumn(chatHost,1);layout.Children.Add(chatHost);content.Children.Add(layout);}
         host.Content=Scroll(content);RefreshChat();
     }
@@ -79,6 +79,7 @@ internal sealed partial class MacWindow
         try
         {
             var unread=pigeon.UnreadCounts();peerList.Children.Clear();
+            var issue=peer==null?"":pigeon.ConnectionIssue(peer);if(pigeonConnectionNotice!=null){pigeonConnectionNotice.Text=string.Join(" · ",new[]{pigeon.Warning,issue}.Where(s=>s.Length>0));pigeonConnectionNotice.IsVisible=pigeonConnectionNotice.Text.Length>0;}
             foreach(var computer in pigeon.Peers())peerList.Children.Add(B(computer.Name+"\n"+(computer.State=="paired"?(pigeon.Online(computer.Key)?"在线 · 直连":"离线 · 可排队"):computer.State=="incoming"?"配对请求":"等待确认")+(unread.GetValueOrDefault(computer.Key)>0?$" 🔴{PigeonUnread.Label(unread[computer.Key])}":""),()=>_=Safe(()=>ChoosePeer(computer))));
             foreach(var found in pigeon.Discovered().Where(d=>!pigeon.Peers().Any(p=>p.Key==d.Computer.Key)))peerList.Children.Add(B(found.Computer.Name+"\n局域网发现",()=>_=Safe(()=>PairComputer(found))));
             if(peerList.Children.Count==0)peerList.Children.Add(T("暂无电脑，可手动添加。",12));

@@ -250,7 +250,8 @@ internal sealed class PigeonPage : UserControl
             { readNotice = "未读状态保存失败，请检查程序数据目录权限或磁盘空间。"; }
             UpdateReadingContext();
         }
-        status.Text = readNotice.Length > 0 ? readNotice : current == null ? service.Warning : PeerState(current);
+        status.Text = readNotice.Length > 0 ? readNotice : string.Join(" · ", new[] { service.Warning,
+            current == null ? "" : PeerState(current), current == null ? "" : service.ConnectionIssue(current.Key) }.Where(s => s.Length > 0));
         var unread = service.UnreadCounts();
         var nearby = service.Discovered().Where(peer => !peers.Any(known => known.Key == peer.Computer.Key))
             .OrderBy(peer => peer.Computer.Name).ToArray();

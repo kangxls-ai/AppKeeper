@@ -43,14 +43,16 @@ internal sealed class PigeonService : IDisposable
     private readonly ConcurrentDictionary<Guid, byte> transfers = new();
     private readonly ConcurrentDictionary<Guid, long> progress = new();
     private readonly ConcurrentDictionary<string, byte> working = new();
+    private readonly ConcurrentDictionary<string, string> connectionIssues = new();
     private readonly SemaphoreSlim connections = new(24);
     private TcpListener? listener;
     private string warning = "";
+    private string receiveWarning = "";
     private readonly string key;
     private string? readingPeer;
     internal event Action? UnreadChanged;
 
-    public PigeonService(string root, bool startNetworking = true)
+    public PigeonService(string root, bool startNetworking = true, bool startDiscovery = true)
     {
         this.root = root;
         statePath = Path.Combine(root, "AppKeeper.pigeon.json");
@@ -61,12 +63,40 @@ internal sealed class PigeonService : IDisposable
         if (startNetworking)
         {
             StartListener();
-            _ = Task.Run(() => DiscoveryLoop(stop.Token));
+            if (startDiscovery) _ = Task.Run(() => DiscoveryLoop(stop.Token));
             _ = Task.Run(() => DeliveryLoop(stop.Token));
         }
     }
 
-    public string Warning => warning;
+    public string Warning => string.Join(" · ", new[] { warning, receiveWarning }.Where(s => s.Length > 0));
+    public string ConnectionIssue(string peer) => connectionIssues.GetValueOrDefault(peer, "");
+
+    private void ConnectionFailed(string peer, Exception error)
+    {
+        if (stop.IsCancellationRequested) return;
+        connectionIssues[peer] = error switch
+        {
+            AuthenticationException or CryptographicException => "身份验证失败，请核对双方配对信息。",
+            OperationCanceledException => "连接超时，请检查对方 IP、端口及局域网/防火墙权限；消息仍保留在队列。",
+            SocketException => "无法连接对方，请检查 IP、端口及局域网/防火墙权限；消息仍保留在队列。",
+            UnauthorizedAccessException => "无法保存消息，请检查数据目录权限。",
+            _ => "通信或保存失败，消息仍保留在队列，将自动重试。"
+        };
+    }
+
+    private void RememberEndpoint(string remote, IPEndPoint? endpoint, int advertisedPort)
+    {
+        if (endpoint?.Address.AddressFamily != AddressFamily.InterNetwork) return;
+        lock (gate)
+        {
+            var peer = data.Peers.Find(p => p.Key == remote && p.State == "paired");
+            if (peer == null) return;
+            var address = endpoint.Address.ToString();
+            var port = advertisedPort is > 0 and <= 65535 && advertisedPort != DiscoveryPort ? advertisedPort : peer.Port;
+            if (peer.Address != address || peer.Port != port)
+                Edit(d => Replace(d.Peers, p => p.Key == remote, peer with { Address = address, Port = port }));
+        }
+    }
     public (int Port, string Share, long Limit) Settings
     {
         get { lock (gate) return (data.Port, SharePath(), data.AutoLimit); }
@@ -360,7 +390,9 @@ internal sealed class PigeonService : IDisposable
             listener = server;
             _ = Task.Run(() => AcceptLoop(server, stop.Token));
         }
-        catch (SocketException) { warning = "通信端口已被占用，请在传书设置中更改。"; }
+        catch (SocketException error) { warning = error.SocketErrorCode == SocketError.AddressAlreadyInUse
+            ? "通信端口已被占用，请在传书设置中更改。"
+            : "无法监听通信端口，请检查局域网权限和通信端口设置。"; }
     }
 
     private async Task AcceptLoop(TcpListener server, CancellationToken token)
@@ -415,6 +447,9 @@ internal sealed class PigeonService : IDisposable
                 }
                 else if (peer?.State == "paired")
                 {
+                    // Learn only after mutual TLS and pairing. Never trust a UDP announcement
+                    // or a TCP source port as the peer's listening endpoint.
+                    RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);
                     online[remote] = DateTimeOffset.UtcNow;
                     if (packet.Op == "offer")
                         await ReceiveFile(stream, peer, packet, timeout);
@@ -423,9 +458,16 @@ internal sealed class PigeonService : IDisposable
                 }
                 else
                     await PigeonWire.Send(stream, new("rejected"), timeout.Token);
+                receiveWarning = "";
             }
             catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-                OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { }
+                OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException)
+            {
+                if (ex is AuthenticationException or CryptographicException)
+                    receiveWarning = "接收连接身份验证失败，请核对双方配对信息。";
+                else if (ex is UnauthorizedAccessException)
+                    receiveWarning = "无法保存接收到的消息，请检查数据目录权限。";
+            }
             finally { connections.Release(); }
         }
     }
@@ -587,7 +629,7 @@ internal sealed class PigeonService : IDisposable
                 return;
             }
 
-            var status = await Request(peer, new("ping"), token);
+            var status = await Request(peer, new("ping", Port: Settings.Port), token);
             if (status.Op != "ok")
                 return;
             online[peer.Key] = DateTimeOffset.UtcNow;
@@ -610,7 +652,7 @@ internal sealed class PigeonService : IDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { }
+            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { ConnectionFailed(peer.Key, ex); }
         finally { working.TryRemove(peer.Key, out _); }
     }
 
@@ -674,7 +716,7 @@ internal sealed class PigeonService : IDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { }
+            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { ConnectionFailed(peer.Key, ex); }
         finally { transfers.TryRemove(item.Id, out _); progress.TryRemove(item.Id, out _); }
     }
 
@@ -691,7 +733,10 @@ internal sealed class PigeonService : IDisposable
         using var client = await Connect(peer, timeout.Token);
         using var stream = PigeonWire.Encrypted(client.GetStream(), peer.Key);
         await Authenticate(stream, timeout.Token);
-        return await Exchange(stream, packet, timeout.Token);
+        var answer = await Exchange(stream, packet, timeout.Token);
+        if (answer.Op == "rejected") connectionIssues[peer.Key] = "对方未认可当前配对，请核对双方的配对状态。";
+        else connectionIssues.TryRemove(peer.Key, out _);
+        return answer;
     }
 
     private async Task<TcpClient> Connect(PigeonPeer peer, CancellationToken token)
@@ -721,12 +766,7 @@ internal sealed class PigeonService : IDisposable
         catch { client.Dispose(); throw; }
     }
 
-    private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(new SslClientAuthenticationOptions
-    {
-        TargetHost = "appkeeper-pigeon.local", ClientCertificates = new X509CertificateCollection { identity },
-        EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
-        CertificateRevocationCheckMode = X509RevocationMode.NoCheck
-    }, token);
+    private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(identity), token);
 
     private static async Task<PigeonPacket> Exchange(SslStream stream, PigeonPacket packet, CancellationToken token)
     {

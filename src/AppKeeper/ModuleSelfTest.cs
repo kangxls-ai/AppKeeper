@@ -20,6 +20,7 @@ internal static class ModuleSelfTest
     {
         VerifyAgenda(root);
         await VerifyPigeon(root);
+        await VerifyPigeonEndpointRecovery(root);
         await AgendaSyncSelfTest.Run(root);
     }
 
@@ -172,6 +173,49 @@ internal static class ModuleSelfTest
                 receiver.History(peer).Single(value => value.Id == id) is { State: "saved", Unread: false },
                 "completion and duplicate offers cannot resurrect an already-read file notification");
         }
+    }
+
+    private static async Task VerifyPigeonEndpointRecovery(string root)
+    {
+        var aDir = Directory.CreateDirectory(Path.Combine(root, "endpoint-a")).FullName;
+        var bDir = Directory.CreateDirectory(Path.Combine(root, "endpoint-b")).FullName;
+        using var aIdentity = PigeonWire.Identity(Path.Combine(aDir, "AppKeeper.pigeon.pfx"));
+        using var bIdentity = PigeonWire.Identity(Path.Combine(bDir, "AppKeeper.pigeon.pfx"));
+        var aKey = PigeonWire.Fingerprint(aIdentity); var bKey = PigeonWire.Fingerprint(bIdentity);
+        var aPort = Port(); int bPort; do { bPort = Port(); } while (bPort == aPort);
+        int oldPort; do { oldPort = Port(); } while (oldPort == aPort || oldPort == bPort);
+        ModuleFiles.Write(Path.Combine(aDir, "AppKeeper.pigeon.json"), new PigeonData { Port = aPort,
+            Peers = [new(bKey, "移动后的 Mac", "127.0.0.2", oldPort, "paired", true)] });
+        ModuleFiles.Write(Path.Combine(bDir, "AppKeeper.pigeon.json"), new PigeonData { Port = bPort,
+            Peers = [new(aKey, "Windows", "127.0.0.1", aPort, "paired", true)] });
+        using var a = new PigeonService(aDir, startDiscovery: false);
+        a.SendText(bKey, "旧地址上的排队消息");
+        await Wait(() => a.ConnectionIssue(bKey).Length > 0, "unreachable peer exposes connection reason");
+        using var b = new PigeonService(bDir, startDiscovery: false);
+        b.SendText(aKey, "反向连接仍然可用");
+        await Wait(() => b.History(aKey).Any(i => !i.Outgoing && i.Value == "旧地址上的排队消息"), "authenticated reverse ping repairs address and listening port without UDP discovery");
+        await Wait(() => a.History(bKey).Any(i => !i.Outgoing && i.Value == "反向连接仍然可用") && a.ConnectionIssue(bKey).Length == 0, "both directions recover and clear connection warning");
+        var saved = ModuleFiles.Read<PigeonData>(Path.Combine(aDir, "AppKeeper.pigeon.json"));
+        Assert(saved.Peers.Single() is { Address: "127.0.0.1" } p && p.Port == bPort && p.Key == bKey && p.Auto,
+            "endpoint repair persists without replacing identity or auto-receive consent");
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        async Task<string> Ping(X509Certificate2 identity)
+        {
+            using var client = new TcpClient(); await client.ConnectAsync(IPAddress.Loopback, aPort, timeout.Token);
+            using var stream = PigeonWire.Encrypted(client.GetStream(), aKey);
+            await stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(identity), timeout.Token);
+            await PigeonWire.Send(stream, new("ping"), timeout.Token); // Older versions omit their port.
+            return (await PigeonWire.Read(stream, timeout.Token)).Op;
+        }
+        Assert(await Ping(bIdentity) == "ok" && a.Peers().Single().Port == bPort, "legacy ping does not use ephemeral source port");
+        var unknownDir = Directory.CreateDirectory(Path.Combine(root, "endpoint-unpaired")).FullName;
+        using var unknown = PigeonWire.Identity(Path.Combine(unknownDir, "AppKeeper.pigeon.pfx"));
+        Assert(await Ping(unknown) == "rejected" && a.Peers().Single().Key == bKey && a.Peers().Single().Port == bPort,
+            "unpaired certificate cannot rewrite a paired endpoint");
+        var options = PigeonWire.ClientOptions(bIdentity);
+        Assert(ReferenceEquals(options.LocalCertificateSelectionCallback!(null!, "host", new(), aIdentity, ["CN=unrelated system CA"]), bIdentity),
+            "self-signed paired identity is selected regardless of OS issuer hints");
+        Console.WriteLine("PASS: Pigeon bidirectional delivery recovers from stale IP/port without discovery; queue, identity, legacy ping and authentication guards preserved");
     }
 
     private static int Port()

@@ -71,4 +71,15 @@ internal static class PigeonWire
     internal static SslStream Encrypted(Stream stream, string? expected = null) =>
         new(stream, leaveInnerStreamOpen: false, (_, certificate, _, _) =>
             certificate != null && (expected == null || Fingerprint(certificate) == expected));
+
+    internal static SslClientAuthenticationOptions ClientOptions(X509Certificate2 identity) => new()
+    {
+        TargetHost = "appkeeper-pigeon.local",
+        ClientCertificates = new X509CertificateCollection { identity },
+        // These identities are paired by fingerprint, not issued by a system CA. Always
+        // present our identity even when the other OS advertises unrelated CA issuers.
+        LocalCertificateSelectionCallback = (_, _, _, _, _) => identity,
+        EnabledSslProtocols = System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls13,
+        CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+    };
 }
