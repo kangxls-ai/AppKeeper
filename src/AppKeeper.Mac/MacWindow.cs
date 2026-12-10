@@ -43,6 +43,9 @@ internal sealed partial class MacWindow : Window
     private string chatStamp="";
     private StackPanel? peerList;
     private StackPanel? chatMessages;
+    private ScrollViewer? chatHistoryScroll;
+    private Control? peerPane;
+    private bool followChatTail = true;
     private TextBox? composer;
     private ContentControl? chatHost;
     private bool refreshing;

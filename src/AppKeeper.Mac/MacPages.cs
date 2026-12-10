@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -42,12 +43,15 @@ internal sealed partial class MacWindow
     }
     private void Pigeon()
     {
-        peer=null;peerList=new StackPanel{Spacing=7};chatHost=new ContentControl{Content=T("选择一台电脑查看消息；打开菜单不会清除未读。",14)};
+        peer=null;chatHistoryScroll=null;peerList=new StackPanel{Spacing=7};chatHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,Content=T("选择一台电脑查看消息；打开菜单不会清除未读。",14)};
         var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));
-        // Keep both columns reachable on narrow windows using a wrapping stack instead of compressing the conversation.
-        var content=new StackPanel{Spacing=14};content.Children.Add(T("飞鸽传书",24));content.Children.Add(toolbar);pigeonConnectionNotice=T("",12);content.Children.Add(pigeonConnectionNotice);
-        if(Bounds.Width<650){content.Children.Add(peerList);content.Children.Add(chatHost);}else{var layout=new Grid{ColumnDefinitions=new ColumnDefinitions("175,*")};peerList.Margin=new Thickness(0,0,14,0);layout.Children.Add(peerList);Grid.SetColumn(chatHost,1);layout.Children.Add(chatHost);content.Children.Add(layout);}
-        host.Content=Scroll(content);RefreshChat();
+        var content=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*")};content.Children.Add(T("飞鸽传书",24));Grid.SetRow(toolbar,1);content.Children.Add(toolbar);pigeonConnectionNotice=T("",12);Grid.SetRow(pigeonConnectionNotice,2);content.Children.Add(pigeonConnectionNotice);
+        peerPane=Scroll(peerList);
+        var layout=new Grid();
+        if(Bounds.Width<650){layout.RowDefinitions=new RowDefinitions("Auto,*");peerPane.MaxHeight=150;Grid.SetRow(chatHost,1);}
+        else{layout.ColumnDefinitions=new ColumnDefinitions("175,*");peerPane.Margin=new Thickness(0,0,14,0);Grid.SetColumn(chatHost,1);}
+        layout.Children.Add(peerPane);layout.Children.Add(chatHost);Grid.SetRow(layout,3);content.Children.Add(layout);
+        host.Content=content;RefreshChat();
     }
     private async Task PairComputer(DiscoveredPeer? discovered)
     {
@@ -67,10 +71,15 @@ internal sealed partial class MacWindow
         if(chosen.State!="paired"){await Alert("等待对方确认 · 校验码 "+pigeon.Code(chosen));return;}
         peer=chosen.Key;chatStamp="";chatMessages=new StackPanel{Spacing=9};var editor=new PigeonComposer{TextWrapping=TextWrapping.Wrap,Watermark="输入消息，Enter 发送 · Ctrl+Enter 换行",MinHeight=65,MaxHeight=160};composer=editor;
         var length=T("0 / 2000",11);composer.TextChanged+=(_,_)=>length.Text=$"{PigeonService.MessageLength(composer.Text??"")} / 2000";
-        void SendMessage(){if(string.IsNullOrWhiteSpace(editor.Text))return;pigeon.SendText(chosen.Key,editor.Text);editor.Clear();RefreshChat();editor.Focus();}
+        void SendMessage(){if(string.IsNullOrWhiteSpace(editor.Text))return;pigeon.SendText(chosen.Key,editor.Text);editor.Clear();followChatTail=true;RefreshChat();editor.Focus();}
         var actions=new WrapPanel();actions.Children.Add(B("发送",SendMessage));actions.Children.Add(B("发文件",()=>_=Safe(()=>SendFiles(false))));actions.Children.Add(B("发文件夹",()=>_=Safe(()=>SendFiles(true))));actions.Children.Add(length);
         editor.SendRequested+=()=>Run(SendMessage);
-        chatHost!.Content=Stack(T(chosen.Name,20),B("返回电脑列表",()=>{peer=null;pigeon.SetReadingPeer(null);chatHost.Content=T("选择电脑查看消息");RefreshChat();}),chatMessages,composer,actions);
+        var conversation=new Grid{RowDefinitions=new RowDefinitions("Auto,*,Auto")};
+        var heading=new WrapPanel();heading.Children.Add(T(chosen.Name,20));heading.Children.Add(B("返回电脑列表",()=>{peer=null;chatHistoryScroll=null;pigeon.SetReadingPeer(null);if(peerPane!=null)peerPane.IsVisible=true;chatHost!.Content=T("选择电脑查看消息");RefreshChat();}));conversation.Children.Add(heading);
+        var history=new ScrollViewer{Content=chatMessages,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};chatHistoryScroll=history;followChatTail=true;
+        history.ScrollChanged+=(_,e)=>{if(e.ExtentDelta.Y!=0){if(followChatTail)ScrollChatToLatest(history);}else if(e.OffsetDelta.Y!=0)followChatTail=history.Extent.Height-history.Viewport.Height-history.Offset.Y<=32;};
+        Grid.SetRow(history,1);conversation.Children.Add(history);var compose=Stack(composer,actions);Grid.SetRow(compose,2);conversation.Children.Add(compose);chatHost!.Content=conversation;
+        if(Bounds.Width<650&&peerPane!=null)peerPane.IsVisible=false;
         Avalonia.Input.DragDrop.SetAllowDrop(chatHost,true);chatHost.AddHandler(Avalonia.Input.DragDrop.DropEvent,(_,e)=>{var destination=peer;if(destination==null)return;_=Safe(async()=>{foreach(var f in e.Data.GetFiles()??[])if(f.TryGetLocalPath() is {} p)await pigeon.SendPath(destination,p);RefreshChat();});e.Handled=true;});RefreshChat();
     }
     private void RefreshChat()
@@ -97,6 +106,7 @@ internal sealed partial class MacWindow
                     chatMessages.Children.Remove(view);chatMessages.Children.Insert(index,view);
                 }
                 while(chatMessages.Children.Count>snapshot.Length)chatMessages.Children.RemoveAt(snapshot.Length);
+                if(followChatTail&&chatHistoryScroll!=null)ScrollChatToLatest(chatHistoryScroll);
             }
             var reading=IsVisible&&IsActive&&WindowState!=WindowState.Minimized;
             pigeon.SetReadingPeer(reading?peer:null);if(reading)pigeon.MarkRead(peer,snapshot.Select(i=>i.Id));
@@ -104,6 +114,10 @@ internal sealed partial class MacWindow
         catch(Exception e){pigeon.SetReadingPeer(null);Status(e.Message);}
         finally{refreshing=false;}
     }
+    private void ScrollChatToLatest(ScrollViewer history)=>Avalonia.Threading.Dispatcher.UIThread.Post(()=>
+    {
+        if(ReferenceEquals(chatHistoryScroll,history)&&followChatTail)history.ScrollToEnd();
+    },Avalonia.Threading.DispatcherPriority.Background);
     private Border ChatMessage(PigeonItem item)
     {
         var body=new StackPanel{Spacing=5};
