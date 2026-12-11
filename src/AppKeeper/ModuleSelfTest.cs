@@ -213,6 +213,34 @@ internal static class ModuleSelfTest
         Assert(await Ping(unknown) == "rejected" && a.Peers().Single().Key == bKey && a.Peers().Single().Port == bPort,
             "unpaired certificate cannot rewrite a paired endpoint");
         var options = PigeonWire.ClientOptions(bIdentity);
+        // A stale discovery endpoint accepts TCP but never completes TLS. Keep
+        // advertising it so merely waiting for UDP expiry cannot make the test pass.
+        var trap = new TcpListener(IPAddress.Loopback, 0);trap.Start();
+        using var trapStop = new CancellationTokenSource();
+        var trapped = new System.Collections.Concurrent.ConcurrentBag<TcpClient>();
+        var accept = Task.Run(async()=>{try{while(!trapStop.IsCancellationRequested)trapped.Add(await trap.AcceptTcpClientAsync(trapStop.Token));}catch(Exception e) when(trapStop.IsCancellationRequested && e is OperationCanceledException or SocketException or ObjectDisposedException){} });
+        var trapPort = ((IPEndPoint)trap.LocalEndpoint).Port;
+        var field = typeof(PigeonService).GetField("discovered", System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+        var hintsA = (System.Collections.Concurrent.ConcurrentDictionary<string,DiscoveredPeer>)field.GetValue(a)!;
+        var hintsB = (System.Collections.Concurrent.ConcurrentDictionary<string,DiscoveredPeer>)field.GetValue(b)!;
+        var advertise=Task.Run(async()=>{try{while(!trapStop.IsCancellationRequested){hintsA[bKey]=new(new(bKey,"stale Mac",trapPort),"127.0.0.1",DateTimeOffset.UtcNow);hintsB[aKey]=new(new(aKey,"stale Windows",trapPort),"127.0.0.1",DateTimeOffset.UtcNow);await Task.Delay(100,trapStop.Token);}}catch(OperationCanceledException){} });
+        try
+        {
+            await Task.Delay(120);
+            for(var i=0;i<3;i++){a.SendText(bKey,"不中断恢复 A "+i);b.SendText(aKey,"不中断恢复 B "+i);}
+            await Wait(()=>a.History(bKey).Count(i=>!i.Outgoing&&i.Value.StartsWith("不中断恢复 B "))==3&&b.History(aKey).Count(i=>!i.Outgoing&&i.Value.StartsWith("不中断恢复 A "))==3,"stalled discovery TLS falls back and drains both queues without restarting either service");
+            await Wait(()=>a.History(bKey).Where(i=>i.Value.StartsWith("不中断恢复 A ")).All(i=>i.State=="sent")&&b.History(aKey).Where(i=>i.Value.StartsWith("不中断恢复 B ")).All(i=>i.State=="sent"),"both queues acknowledged");
+            Assert(a.History(bKey).Count(i=>!i.Outgoing&&i.Value.StartsWith("不中断恢复 B "))==3,"fallback does not duplicate messages");
+            Console.WriteLine("PASS: continuously advertised TCP blackhole cannot block TLS fallback, bidirectional queues recover without restart");
+        }
+        finally{trapStop.Cancel();trap.Stop();await Task.WhenAll(accept,advertise);foreach(var client in trapped)client.Dispose();}
+        var listenerField=typeof(PigeonService).GetField("listener",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic)!;
+        ((TcpListener)listenerField.GetValue(b)!).Stop();
+        a.SendText(bKey,"监听中断后自动送达");
+        await Wait(()=>b.History(aKey).Any(i=>i.Value=="监听中断后自动送达"),"listener recovers after interruption without restart");
+        var resumedFile=Path.Combine(aDir,"recovered.txt");File.WriteAllText(resumedFile,"连接恢复后的文件");await a.SendPath(bKey,resumedFile);
+        await Wait(()=>b.History(aKey).Any(i=>i.Kind=="file"&&i.Value=="recovered.txt"&&i.State=="saved"),"file delivery after connection recovery");
+        Console.WriteLine("PASS: interrupted listener restarts automatically and both text/file delivery continue in the same processes");
         Assert(ReferenceEquals(options.LocalCertificateSelectionCallback!(null!, "host", new(), aIdentity, ["CN=unrelated system CA"]), bIdentity),
             "self-signed paired identity is selected regardless of OS issuer hints");
         Console.WriteLine("PASS: Pigeon bidirectional delivery recovers from stale IP/port without discovery; queue, identity, legacy ping and authentication guards preserved");

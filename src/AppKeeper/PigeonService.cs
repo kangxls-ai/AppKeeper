@@ -44,6 +44,7 @@ internal sealed class PigeonService : IDisposable
     private readonly ConcurrentDictionary<Guid, long> progress = new();
     private readonly ConcurrentDictionary<string, byte> working = new();
     private readonly ConcurrentDictionary<string, string> connectionIssues = new();
+    private readonly ConcurrentDictionary<string, DateTimeOffset> failedHints = new();
     private readonly SemaphoreSlim connections = new(24);
     private TcpListener? listener;
     private string warning = "";
@@ -74,6 +75,7 @@ internal sealed class PigeonService : IDisposable
     private void ConnectionFailed(string peer, Exception error)
     {
         if (stop.IsCancellationRequested) return;
+        if(error is IOException { InnerException: not null })error=error.InnerException;
         connectionIssues[peer] = error switch
         {
             AuthenticationException or CryptographicException => "身份验证失败，请核对双方配对信息。",
@@ -196,6 +198,7 @@ internal sealed class PigeonService : IDisposable
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
         timeout.CancelAfter(TimeSpan.FromSeconds(8));
         using var client = new TcpClient(AddressFamily.InterNetwork);
+        using var abort = timeout.Token.Register(client.Dispose);
         await client.ConnectAsync(ip, port, timeout.Token);
         using var stream = PigeonWire.Encrypted(client.GetStream(), expected);
         await Authenticate(stream, timeout.Token);
@@ -383,14 +386,15 @@ internal sealed class PigeonService : IDisposable
 
     private void StartListener()
     {
+        var server = new TcpListener(IPAddress.Any, data.Port);
         try
         {
-            var server = new TcpListener(IPAddress.Any, data.Port);
             server.Start(24);
             listener = server;
+            warning = "";
             _ = Task.Run(() => AcceptLoop(server, stop.Token));
         }
-        catch (SocketException error) { warning = error.SocketErrorCode == SocketError.AddressAlreadyInUse
+        catch (SocketException error) { server.Stop(); warning = error.SocketErrorCode == SocketError.AddressAlreadyInUse
             ? "通信端口已被占用，请在传书设置中更改。"
             : "无法监听通信端口，请检查局域网权限和通信端口设置。"; }
     }
@@ -410,7 +414,10 @@ internal sealed class PigeonService : IDisposable
                 _ = Serve(client, token);
             }
         }
-        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException) { }
+        catch (Exception ex) when (ex is OperationCanceledException or SocketException or ObjectDisposedException)
+        {
+            lock(gate)if(!token.IsCancellationRequested&&ReferenceEquals(listener,server)){server.Stop();listener=null;warning="通信监听中断，正在自动恢复。";}
+        }
     }
 
     private async Task Serve(TcpClient client, CancellationToken token)
@@ -421,6 +428,7 @@ internal sealed class PigeonService : IDisposable
             try
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                using var abort = timeout.Token.Register(client.Dispose);
                 using var stream = PigeonWire.Encrypted(client.GetStream());
                 await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
@@ -461,7 +469,7 @@ internal sealed class PigeonService : IDisposable
                 receiveWarning = "";
             }
             catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-                OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException)
+                OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException or ObjectDisposedException)
             {
                 if (ex is AuthenticationException or CryptographicException)
                     receiveWarning = "接收连接身份验证失败，请核对双方配对信息。";
@@ -607,6 +615,7 @@ internal sealed class PigeonService : IDisposable
         {
             do
             {
+                lock(gate)if(listener==null&&!token.IsCancellationRequested)StartListener();
                 foreach (var peer in Peers().Where(item => item.State is "paired" or "outgoing"))
                 {
                     if (working.TryAdd(peer.Key, 0))
@@ -652,7 +661,7 @@ internal sealed class PigeonService : IDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { ConnectionFailed(peer.Key, ex); }
+            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException or ObjectDisposedException) { ConnectionFailed(peer.Key, ex); }
         finally { working.TryRemove(peer.Key, out _); }
     }
 
@@ -673,9 +682,9 @@ internal sealed class PigeonService : IDisposable
                 return;
             }
             idle.CancelAfter(TimeSpan.FromSeconds(10));
-            using var client = await Connect(peer, idle.Token);
-            using var stream = PigeonWire.Encrypted(client.GetStream(), peer.Key);
-            await Authenticate(stream, idle.Token);
+            var connection = await Connect(peer, idle.Token);
+            using var client = connection.Client; using var stream = connection.Stream;
+            using var abort = idle.Token.Register(client.Dispose);
             var answer = await Exchange(stream, new("offer", item.Id, Name: item.Value, Size: item.Size, Digest: item.Digest), idle.Token);
             if (answer.Op == "resume" && answer.Size >= 0 && answer.Size <= item.Size)
             {
@@ -716,7 +725,7 @@ internal sealed class PigeonService : IDisposable
             }
         }
         catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
-            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException) { ConnectionFailed(peer.Key, ex); }
+            OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException or ObjectDisposedException) { ConnectionFailed(peer.Key, ex); }
         finally { transfers.TryRemove(item.Id, out _); progress.TryRemove(item.Id, out _); }
     }
 
@@ -730,42 +739,53 @@ internal sealed class PigeonService : IDisposable
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        using var client = await Connect(peer, timeout.Token);
-        using var stream = PigeonWire.Encrypted(client.GetStream(), peer.Key);
-        await Authenticate(stream, timeout.Token);
+        var connection = await Connect(peer, timeout.Token);
+        using var client = connection.Client; using var stream = connection.Stream;
+        using var abort = timeout.Token.Register(client.Dispose);
         var answer = await Exchange(stream, packet, timeout.Token);
         if (answer.Op == "rejected") connectionIssues[peer.Key] = "对方未认可当前配对，请核对双方的配对状态。";
         else connectionIssues.TryRemove(peer.Key, out _);
         return answer;
     }
 
-    private async Task<TcpClient> Connect(PigeonPeer peer, CancellationToken token)
+    private async Task<(TcpClient Client, SslStream Stream)> Connect(PigeonPeer peer, CancellationToken token)
     {
-        var client = new TcpClient(AddressFamily.InterNetwork);
-        try
+        // Discovery is only a hint: a successful TCP connect does not prove this is
+        // the paired app. Fall back after the complete TLS handshake fails too.
+        var current = Peers().FirstOrDefault(p => p.Key == peer.Key) ?? peer;
+        var known = Discovered().FirstOrDefault(p => p.Computer.Key == peer.Key);
+        var targets = new[] { (current.Address, current.Port) }.ToList();
+        var hintKey = peer.Key + "|" + known?.Address + "|" + known?.Computer.Port;
+        if (known != null && (!failedHints.TryGetValue(hintKey, out var failedAt) || DateTimeOffset.UtcNow-failedAt>TimeSpan.FromSeconds(30)) && !targets.Contains((known.Address, known.Computer.Port)))
+            targets.Insert(0, (known.Address, known.Computer.Port));
+        Exception? failure = null;
+        foreach (var target in targets)
         {
-            var known = Discovered().FirstOrDefault(item => item.Computer.Key == peer.Key);
-            if (known != null && (known.Address != peer.Address || known.Computer.Port != peer.Port))
+            token.ThrowIfCancellationRequested();
+            var client = new TcpClient(AddressFamily.InterNetwork);
+            SslStream? stream = null;
+            using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
+            attempt.CancelAfter(TimeSpan.FromSeconds(targets.Count > 1 ? 3 : 7));
+            using var abort = attempt.Token.Register(client.Dispose);
+            try
             {
-                using var fast = CancellationTokenSource.CreateLinkedTokenSource(token);
-                fast.CancelAfter(TimeSpan.FromSeconds(2));
-                try
-                {
-                    await client.ConnectAsync(known.Address, known.Computer.Port, fast.Token);
-                    return client;
-                }
-                catch (Exception ex) when (ex is SocketException or OperationCanceledException)
-                {
-                    client.Dispose();
-                    client = new TcpClient(AddressFamily.InterNetwork);
-                }
+                await client.ConnectAsync(target.Item1, target.Item2, attempt.Token);
+                stream = PigeonWire.Encrypted(client.GetStream(), peer.Key);
+                await Authenticate(stream, attempt.Token);
+                attempt.Token.ThrowIfCancellationRequested();
+                if(known != null && target == (known.Address, known.Computer.Port))failedHints.TryRemove(hintKey,out _);
+                return (client, stream);
             }
-            await client.ConnectAsync(peer.Address, peer.Port, token);
-            return client;
+            catch (Exception error) when (error is IOException or SocketException or AuthenticationException or OperationCanceledException or ObjectDisposedException)
+            {
+                stream?.Dispose(); client.Dispose(); failure = error;
+                if(known != null && target == (known.Address, known.Computer.Port))failedHints[hintKey]=DateTimeOffset.UtcNow;
+                foreach(var stale in failedHints.Where(p=>DateTimeOffset.UtcNow-p.Value>TimeSpan.FromSeconds(30)))failedHints.TryRemove(stale.Key,out _);
+                if (token.IsCancellationRequested) throw new OperationCanceledException(token);
+            }
         }
-        catch { client.Dispose(); throw; }
+        throw new IOException("无法建立已配对电脑的认证连接。", failure);
     }
-
     private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(identity), token);
 
     private static async Task<PigeonPacket> Exchange(SslStream stream, PigeonPacket packet, CancellationToken token)
