@@ -28,7 +28,7 @@ internal sealed partial class MacWindow : Window
     private readonly TextBox query=new(){Watermark="搜索应用、拼音或首字母",MinHeight=40,MaxLength=256};
     private readonly WrapPanel tags=new(){Orientation=Orientation.Horizontal};
     private readonly WrapPanel tiles=new(){Orientation=Orientation.Horizontal};
-    private readonly UniformGrid recentBar=new(){Columns=8,Rows=2};
+    private readonly UniformGrid recentBar=new(){Columns=8,Rows=2,UseLayoutRounding=false};
     private readonly StackPanel searchBar=new(){Orientation=Orientation.Horizontal,Spacing=5};
     private readonly TextBlock pageNumber=new();
     private Button? backGroup;
