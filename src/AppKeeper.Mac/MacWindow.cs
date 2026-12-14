@@ -58,6 +58,7 @@ internal sealed partial class MacWindow : Window
     {
         this.state=state;this.pigeon=pigeon;this.agenda=agenda;this.sync=sync;
         Title="EasyAppKeeper";Width=state.Data.WindowSize?.Width??1000;Height=state.Data.WindowSize?.Height??720;MinWidth=300;MinHeight=440;
+        recentBar.SizeChanged+=(_,_)=>{if(section=="快捷应用"&&RecentColumns!=recentBar.Columns)Dispatcher.UIThread.Post(()=>{if(section=="快捷应用"&&RecentColumns!=recentBar.Columns)RenderRecentBar();});};
         WindowStartupLocation=WindowStartupLocation.CenterScreen;
         TransparencyLevelHint=[WindowTransparencyLevel.AcrylicBlur,WindowTransparencyLevel.Transparent];
         void UpdateAppearance()=>Background=new SolidColorBrush(Application.Current?.ActualThemeVariant==Avalonia.Styling.ThemeVariant.Dark?Color.FromArgb(234,28,36,51):Color.FromArgb(234,245,248,252));
@@ -141,7 +142,7 @@ internal sealed partial class MacWindow : Window
     }
     private void Apps()
     {
-        foreach(var control in new Control[]{query,searchBar,recentBar,tags,tiles,pageNumber,gridViewport})
+        foreach(var control in new Control[]{query,searchBar,recentBar,recentPager,tags,tiles,pageNumber,gridViewport})
         {
             if(control.Parent is Panel panel)panel.Children.Remove(control);
             else if(control.Parent is ContentControl content)content.Content=null;
@@ -168,7 +169,7 @@ internal sealed partial class MacWindow : Window
         tags.Children.Add(B("＋ 标签",()=>_=Safe(async()=>{var name=await Prompt("标签名称（最多 24 字）");if(name==null)return;if(!Layout.IsTagName(name)||state.Data.Tags.Contains(name))throw new ArgumentException("标签名称无效或已存在。");state.Data.Tags.Add(name);Layout.EnsureTagOrders(state.Data);state.Save();Apps();})));
         var paging=new StackPanel{Orientation=Orientation.Horizontal,Spacing=10,HorizontalAlignment=HorizontalAlignment.Center};paging.Children.Add(B("‹",()=>{page=Math.Max(0,page-1);RenderTiles();}));paging.Children.Add(pageNumber);paging.Children.Add(B("›",()=>{page++;RenderTiles();}));
         gridViewport.Content=tiles;
-        var layout=new DockPanel{Background=Brushes.Transparent};var top=Stack(header,query,new ScrollViewer{Content=searchBar,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto},T("最近打开 · 锁定优先 · 最多 16 项",12),recentBar,tags);DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
+        var layout=new DockPanel{Background=Brushes.Transparent};var top=Stack(header,query,new ScrollViewer{Content=searchBar,HorizontalScrollBarVisibility=ScrollBarVisibility.Auto},T("最近打开 · 锁定优先 · 最多 16 项",12),recentBar,recentPager,tags);DockPanel.SetDock(top,Dock.Top);layout.Children.Add(top);
         backGroup=B("‹ 返回应用页",()=>{folder=null;RenderTiles();});backGroup.IsVisible=folder.HasValue;
         var footer=Stack(backGroup,T("每页 50 个 · 上下滚动 · 左右滑动翻页",11),paging);DockPanel.SetDock(footer,Dock.Bottom);layout.Children.Add(footer);layout.Children.Add(gridViewport);host.Content=layout;gesture.Reset();RenderTiles();
     }

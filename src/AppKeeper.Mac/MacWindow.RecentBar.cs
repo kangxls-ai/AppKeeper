@@ -8,10 +8,17 @@ namespace AppKeeper;
 
 internal sealed partial class MacWindow
 {
+    private int recentPage;
+    private readonly StackPanel recentPager=new(){Orientation=Orientation.Horizontal,Spacing=4};
+    private int RecentColumns=>Math.Clamp((int)(Math.Max(120,recentBar.Bounds.Width>0?recentBar.Bounds.Width:Bounds.Width-130)/120),1,8);
     private void RenderRecentBar()
     {
-        var entries=QuickHistory.Entries(state.Data).ToArray();recentBar.Children.Clear();recentBar.Rows=entries.Length>8?2:1;recentBar.Height=entries.Length==0?0:recentBar.Rows*32;
-        foreach(var entry in entries)
+        var entries=QuickHistory.Entries(state.Data).ToArray();recentBar.Children.Clear();recentPager.Children.Clear();
+        recentBar.Columns=RecentColumns;var capacity=recentBar.Columns*2;var pages=Math.Max(1,(entries.Length+capacity-1)/capacity);recentPage=Math.Clamp(recentPage,0,pages-1);
+        var visible=entries.Skip(recentPage*capacity).Take(capacity).ToArray();recentBar.Rows=visible.Length>recentBar.Columns?2:1;recentBar.Height=visible.Length==0?0:recentBar.Rows*32;
+        recentPager.IsVisible=pages>1;
+        if(pages>1){var back=B("‹",()=>{recentPage--;RenderRecentBar();});back.IsEnabled=recentPage>0;var next=B("›",()=>{recentPage++;RenderRecentBar();});next.IsEnabled=recentPage<pages-1;recentPager.Children.Add(back);recentPager.Children.Add(T($"{recentPage+1} / {pages}",11));recentPager.Children.Add(next);}
+        foreach(var entry in visible)
         {
             var pinned=state.Data.PinnedEntries.Contains(entry.Id);var icon=new ContentControl{Width=16,Height=16,HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
             try
@@ -25,7 +32,7 @@ internal sealed partial class MacWindow
             var button=B("",()=>Open(entry));button.Tag=entry;button.Content=content;button.Padding=new Thickness(0);button.Margin=new Thickness(1);button.Height=28;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;button.Background=pinned?Soft:Brushes.Transparent;button.ContextMenu=EntryMenu(entry);
             ToolTip.SetTip(button,entry.Name+(pinned?" · 已锁定":"")+"\n"+entry.Target+"\n右键管理访问记录");
             Avalonia.Automation.AutomationProperties.SetName(button,entry.Name+(pinned?"，已锁定":""));
-            button.SizeChanged+=(_,_)=>{var compact=button.Bounds.Width<72;label.IsVisible=!compact;icon.HorizontalAlignment=compact?HorizontalAlignment.Center:HorizontalAlignment.Left;Grid.SetColumnSpan(icon,compact?2:1);};
+            icon.HorizontalAlignment=HorizontalAlignment.Left;
             recentBar.Children.Add(button);
         }
     }
