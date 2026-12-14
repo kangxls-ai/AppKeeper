@@ -20,13 +20,14 @@ internal sealed partial class MacWindow
             for(var index=0;index<pages;index++)
             {
                 recentPage=index;RenderRecentBar();await Task.Delay(80);
+                var probe=Environment.GetEnvironmentVariable("APPKEEPER_MAC_UI_DIR");if(!string.IsNullOrEmpty(probe)){using var bitmap=new RenderTargetBitmap(new PixelSize((int)Bounds.Width,(int)Bounds.Height));bitmap.Render(this);bitmap.Save(Path.Combine(probe,$"recent-probe-{width}-{index}.png"));}
                 if(recentBar.Rows>2||recentBar.Children.Count>recentBar.Columns*2)throw new Exception("最近打开区域超过两行。");
                 foreach(var button in recentBar.Children.OfType<Button>())
                 {
                     seen.Add(((Entry)button.Tag!).Id);
                     var label=((Grid)button.Content!).Children.OfType<TextBlock>().Single();
                     if(!label.IsVisible||label.Bounds.Width<40||string.IsNullOrWhiteSpace(label.Text))throw new Exception("最近打开入口没有可见名称。");
-                    if(button.Bounds.Right>recentBar.Bounds.Width+.1||button.Bounds.Bottom>recentBar.Bounds.Height+.1)throw new Exception("最近打开区域溢出。");
+                    if(button.Bounds.Right>recentBar.Bounds.Width+.1||button.Bounds.Bottom>recentBar.Bounds.Height+.1)throw new Exception($"最近打开区域溢出 width={width} page={index} grid={recentBar.Bounds} columns={recentBar.Columns} rows={recentBar.Rows} button={button.Bounds} desired={button.DesiredSize}");
                 }
             }
             if(!seen.SequenceEqual(expected)||seen.Count!=16)throw new Exception("最近打开分组遗漏或重复入口，或锁定顺序改变。");
