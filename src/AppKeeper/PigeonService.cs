@@ -456,6 +456,10 @@ internal sealed partial class PigeonService : IDisposable
                 }
                 else if (peer?.State == "paired")
                 {
+                    if(packet.Transport=="pull-v1"&&!peer.Pull)
+                    {
+                        ChangePeer(remote,p=>p with{Pull=true});peer=peer with{Pull=true};
+                    }
                     // Learn only after mutual TLS and pairing. Never trust a UDP announcement
                     // or a TCP source port as the peer's listening endpoint.
                     RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);

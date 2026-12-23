@@ -252,7 +252,7 @@ internal static class ModuleSelfTest
         var serverRoot=Directory.CreateDirectory(Path.Combine(root,"pull-server")).FullName;var phoneRoot=Directory.CreateDirectory(Path.Combine(root,"pull-phone")).FullName;
         using var serverIdentity=PigeonWire.Identity(Path.Combine(serverRoot,"AppKeeper.pigeon.pfx"));using var phoneIdentity=PigeonWire.Identity(Path.Combine(phoneRoot,"phone.pfx"));
         var serverKey=PigeonWire.Fingerprint(serverIdentity);var phoneKey=PigeonWire.Fingerprint(phoneIdentity);var port=Port();
-        ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false,Pull:true)]});
+        ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false)]});
         using var service=new PigeonService(serverRoot,startDiscovery:false);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using(var qr=System.Text.Json.JsonDocument.Parse(service.MobilePairingOffer("127.0.0.1")))
         {
@@ -268,6 +268,7 @@ internal static class ModuleSelfTest
         Assert(service.History(phoneKey).Single().State=="queued","lost mobile acknowledgment retains queued text");
         {var(client,stream)=await Connect();using(client)using(stream){var item=await PigeonWire.Read(stream,timeout.Token);Assert(item.Id==id,"mobile retry preserves message id");await PigeonWire.Send(stream,new("ack",item.Id),timeout.Token);Assert((await PigeonWire.Read(stream,timeout.Token)).Op=="ok","mobile acknowledgment persisted");}}
         Assert(service.History(phoneKey).Single().State=="sent","mobile text delivered without inbound phone port");
+        Assert(service.Peers().Single() is{Pull:true,Auto:false},"paired mobile transport upgrade preserves receive consent");
         var path=Path.Combine(serverRoot,"mobile-resume.txt");await File.WriteAllTextAsync(path,"0123456789");await service.SendPath(phoneKey,path);
         {var(client,stream)=await Connect();using(client)using(stream){var offer=await PigeonWire.Read(stream,timeout.Token);Assert(offer.Op=="offer","mobile pulls file offer");await PigeonWire.Send(stream,new("resume",Size:4),timeout.Token);var bytes=new byte[6];await stream.ReadExactlyAsync(bytes,timeout.Token);Assert(System.Text.Encoding.UTF8.GetString(bytes)=="456789","mobile file resumes from correct offset");await PigeonWire.Send(stream,new("ok"),timeout.Token);}}
         await Wait(()=>service.History(phoneKey).Any(i=>i.Kind=="file"&&i.State=="sent"),"mobile file delivery acknowledged");
