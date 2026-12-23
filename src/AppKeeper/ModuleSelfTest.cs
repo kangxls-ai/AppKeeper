@@ -254,6 +254,11 @@ internal static class ModuleSelfTest
         var serverKey=PigeonWire.Fingerprint(serverIdentity);var phoneKey=PigeonWire.Fingerprint(phoneIdentity);var port=Port();
         ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false,Pull:true)]});
         using var service=new PigeonService(serverRoot,startDiscovery:false);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using(var qr=System.Text.Json.JsonDocument.Parse(service.MobilePairingOffer("127.0.0.1")))
+        {
+            var offer=qr.RootElement;
+            Assert(offer.GetProperty("app").GetString()=="appkeeper-pigeon"&&offer.GetProperty("transport").GetString()=="pull-v1"&&offer.GetProperty("key").GetString()==serverKey&&offer.GetProperty("port").GetInt32()==port,"mobile QR carries the authenticated desktop endpoint and transport");
+        }
         async Task<(TcpClient,SslStream)> Connect()
         {
             var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,port,timeout.Token);var stream=PigeonWire.Encrypted(client.GetStream(),serverKey);await stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(phoneIdentity),timeout.Token);await PigeonWire.Send(stream,new("pull",Transport:"pull-v1"),timeout.Token);return(client,stream);
