@@ -23,7 +23,9 @@ jobs:
       - run: dotnet build src/AppKeeper.Mac/AppKeeper.Mac.csproj -c Release
       - run: dotnet src/AppKeeper.Mac/bin/Release/net10.0/EasyAppKeeper.dll --self-test
   mac:
-    runs-on: macos-26
+    # Build the macOS 14+ ARM bundle on the stable Apple Silicon image.
+    # Mobile/native TLS interoperability is also checked on macOS 26 in MarkDo.
+    runs-on: macos-15
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
