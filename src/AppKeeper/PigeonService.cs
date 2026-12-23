@@ -105,6 +105,7 @@ internal sealed class PigeonService : IDisposable
     }
 
     public string Code(PigeonPeer peer) => PigeonWire.Code(key, peer.Key);
+    internal string MobilePairingOffer(string host)=>PigeonMobileQr.Offer(host,Settings.Port,key);
 
     public PigeonPeer[] Peers()
     {

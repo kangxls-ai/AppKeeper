@@ -15,7 +15,7 @@ using System.Windows.Threading;
 
 namespace AppKeeper;
 
-internal sealed class PigeonPage : UserControl
+internal sealed partial class PigeonPage : UserControl
 {
     private readonly PigeonService service;
     private readonly StackPanel list = new();
@@ -52,6 +52,7 @@ internal sealed class PigeonPage : UserControl
         back = ModuleUi.Button("‹ 电脑列表", OpenList);
         toolbar.Children.Add(back);
         toolbar.Children.Add(ModuleUi.Button("＋ 手动添加", () => Pair()));
+        toolbar.Children.Add(ModuleUi.Button("手机扫码配对", MobilePairing));
         toolbar.Children.Add(ModuleUi.Button("传书设置", Settings));
         layout.Children.Add(toolbar);
         body.ColumnDefinitions.Add(new ColumnDefinition());

@@ -44,7 +44,7 @@ internal sealed partial class MacWindow
     private void Pigeon()
     {
         peer=null;chatHistoryScroll=null;peerList=new StackPanel{Spacing=7};chatHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,Content=T("选择一台电脑查看消息；打开菜单不会清除未读。",14)};
-        var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));
+        var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("手机扫码配对",()=>_=Safe(MobilePairing)));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));
         var content=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*")};content.Children.Add(T("飞鸽传书",24));Grid.SetRow(toolbar,1);content.Children.Add(toolbar);pigeonConnectionNotice=T("",12);Grid.SetRow(pigeonConnectionNotice,2);content.Children.Add(pigeonConnectionNotice);
         peerPane=Scroll(peerList);
         var layout=new Grid();
