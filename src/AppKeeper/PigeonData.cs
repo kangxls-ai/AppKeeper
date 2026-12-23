@@ -12,7 +12,7 @@ internal sealed class PigeonData
     public List<PigeonItem> Items { get; set; } = [];
 }
 
-internal sealed record PigeonPeer(string Key, string Name, string Address, int Port, string State, bool Auto);
+internal sealed record PigeonPeer(string Key, string Name, string Address, int Port, string State, bool Auto, bool Pull = false);
 
 internal sealed record PigeonItem(Guid Id, string Peer, bool Outgoing, string Kind, string Value,
     DateTimeOffset At, string State, long Size = 0, string? Path = null, string? Digest = null,

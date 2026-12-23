@@ -21,6 +21,7 @@ internal static class ModuleSelfTest
         VerifyAgenda(root);
         await VerifyPigeon(root);
         await VerifyPigeonEndpointRecovery(root);
+        await VerifyMobilePull(root);
         await AgendaSyncSelfTest.Run(root);
     }
 
@@ -244,6 +245,28 @@ internal static class ModuleSelfTest
         Assert(ReferenceEquals(options.LocalCertificateSelectionCallback!(null!, "host", new(), aIdentity, ["CN=unrelated system CA"]), bIdentity),
             "self-signed paired identity is selected regardless of OS issuer hints");
         Console.WriteLine("PASS: Pigeon bidirectional delivery recovers from stale IP/port without discovery; queue, identity, legacy ping and authentication guards preserved");
+    }
+
+    private static async Task VerifyMobilePull(string root)
+    {
+        var serverRoot=Directory.CreateDirectory(Path.Combine(root,"pull-server")).FullName;var phoneRoot=Directory.CreateDirectory(Path.Combine(root,"pull-phone")).FullName;
+        using var serverIdentity=PigeonWire.Identity(Path.Combine(serverRoot,"AppKeeper.pigeon.pfx"));using var phoneIdentity=PigeonWire.Identity(Path.Combine(phoneRoot,"phone.pfx"));
+        var serverKey=PigeonWire.Fingerprint(serverIdentity);var phoneKey=PigeonWire.Fingerprint(phoneIdentity);var port=Port();
+        ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false,Pull:true)]});
+        using var service=new PigeonService(serverRoot,startDiscovery:false);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        async Task<(TcpClient,SslStream)> Connect()
+        {
+            var client=new TcpClient();await client.ConnectAsync(IPAddress.Loopback,port,timeout.Token);var stream=PigeonWire.Encrypted(client.GetStream(),serverKey);await stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(phoneIdentity),timeout.Token);await PigeonWire.Send(stream,new("pull",Transport:"pull-v1"),timeout.Token);return(client,stream);
+        }
+        service.SendText(phoneKey,"手机主动连接收取");Guid id;
+        {var(client,stream)=await Connect();using(client)using(stream){var item=await PigeonWire.Read(stream,timeout.Token);id=item.Id;Assert(item.Op=="text"&&item.Text=="手机主动连接收取","mobile pulls text");}}
+        Assert(service.History(phoneKey).Single().State=="queued","lost mobile acknowledgment retains queued text");
+        {var(client,stream)=await Connect();using(client)using(stream){var item=await PigeonWire.Read(stream,timeout.Token);Assert(item.Id==id,"mobile retry preserves message id");await PigeonWire.Send(stream,new("ack",item.Id),timeout.Token);Assert((await PigeonWire.Read(stream,timeout.Token)).Op=="ok","mobile acknowledgment persisted");}}
+        Assert(service.History(phoneKey).Single().State=="sent","mobile text delivered without inbound phone port");
+        var path=Path.Combine(serverRoot,"mobile-resume.txt");await File.WriteAllTextAsync(path,"0123456789");await service.SendPath(phoneKey,path);
+        {var(client,stream)=await Connect();using(client)using(stream){var offer=await PigeonWire.Read(stream,timeout.Token);Assert(offer.Op=="offer","mobile pulls file offer");await PigeonWire.Send(stream,new("resume",Size:4),timeout.Token);var bytes=new byte[6];await stream.ReadExactlyAsync(bytes,timeout.Token);Assert(System.Text.Encoding.UTF8.GetString(bytes)=="456789","mobile file resumes from correct offset");await PigeonWire.Send(stream,new("ok"),timeout.Token);}}
+        await Wait(()=>service.History(phoneKey).Any(i=>i.Kind=="file"&&i.State=="sent"),"mobile file delivery acknowledged");
+        Console.WriteLine("PASS: mobile outbound-only transport, durable text acknowledgments, retry IDs and resumed file delivery");
     }
 
     private static int Port()

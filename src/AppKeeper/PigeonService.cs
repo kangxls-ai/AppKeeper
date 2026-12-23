@@ -17,7 +17,7 @@ using System.Threading.Tasks;
 
 namespace AppKeeper;
 
-internal sealed class PigeonService : IDisposable
+internal sealed partial class PigeonService : IDisposable
 {
     private const int DiscoveryPort = 48619;
     internal const int MessageLimit = 2000;
@@ -445,7 +445,7 @@ internal sealed class PigeonService : IDisposable
                     if (peer == null && packet.Port is > 0 and <= 65535 && Peers().Length < 256 &&
                         client.Client.RemoteEndPoint is IPEndPoint endpoint)
                     {
-                        peer = new(remote, CleanName(packet.Name), endpoint.Address.ToString(), packet.Port, "incoming", false);
+                        peer = new(remote, CleanName(packet.Name), endpoint.Address.ToString(), packet.Port, "incoming", false, packet.Transport=="pull-v1");
                         var request = peer;
                         Edit(d => { if (!d.Peers.Any(item => item.Key == remote)) d.Peers.Add(request); });
                     }
@@ -460,7 +460,9 @@ internal sealed class PigeonService : IDisposable
                     // or a TCP source port as the peer's listening endpoint.
                     RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);
                     online[remote] = DateTimeOffset.UtcNow;
-                    if (packet.Op == "offer")
+                    if (packet.Op == "pull")
+                        await PullMessage(stream,peer,timeout);
+                    else if (packet.Op == "offer")
                         await ReceiveFile(stream, peer, packet, timeout);
                     else
                         await HandleMessage(stream, remote, packet, timeout.Token);
@@ -617,7 +619,7 @@ internal sealed class PigeonService : IDisposable
             do
             {
                 lock(gate)if(listener==null&&!token.IsCancellationRequested)StartListener();
-                foreach (var peer in Peers().Where(item => item.State is "paired" or "outgoing"))
+                foreach (var peer in Peers().Where(item => (item.State is "paired" or "outgoing")&&!item.Pull))
                 {
                     if (working.TryAdd(peer.Key, 0))
                         _ = Deliver(peer, token);

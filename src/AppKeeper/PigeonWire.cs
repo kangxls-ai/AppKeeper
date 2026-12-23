@@ -11,7 +11,7 @@ using System.Threading.Tasks;
 namespace AppKeeper;
 
 internal sealed record PigeonPacket(string Op, Guid Id = default, string? Text = null,
-    string? Name = null, long Size = 0, string? Digest = null, int Port = 0);
+    string? Name = null, long Size = 0, string? Digest = null, int Port = 0, string? Transport = null);
 
 internal static class PigeonWire
 {
