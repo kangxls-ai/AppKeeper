@@ -52,7 +52,7 @@ public final class PigeonRelay implements AutoCloseable {
             atomic(file,defaults);
         }
         config=read(file); secret=config.getProperty("secret","").getBytes(StandardCharsets.UTF_8);
-        if(secret.length<32||secret.length>256)throw new IllegalArgumentException("secret must contain 32..256 UTF-8 bytes");
+        if(secret.length<32||secret.length>256||config.getProperty("secret").chars().anyMatch(Character::isISOControl))throw new IllegalArgumentException("secret must contain 32..256 UTF-8 bytes without control characters");
         spool=home.resolve(config.getProperty("dataDirectory","data")).normalize(); Files.createDirectories(spool); privatePath(spool,true);
         Path logs=home.resolve(config.getProperty("logDirectory","logs")).normalize(); Files.createDirectories(logs); privatePath(logs,true);
         Path keys=home.resolve("identity.p12");
@@ -188,7 +188,7 @@ public final class PigeonRelay implements AutoCloseable {
         DataInputStream fields=new DataInputStream(new ByteArrayInputStream(body));int count=fields.readInt();if(count<1||count>32)throw new IOException("Field count");Map<String,String> values=new LinkedHashMap<>();
         for(int i=0;i<count;i++){String key=string(fields,64),value=string(fields,FRAME);if(values.put(key,value)!=null)throw new IOException("Duplicate field");}if(fields.available()!=0)throw new IOException("Trailing bytes");return values;
     }
-    static String string(DataInputStream in,int max)throws IOException{int n=in.readInt();if(n<0||n>max||n>in.available())throw new IOException("String size");return new String(in.readNBytes(n),StandardCharsets.UTF_8);}
+    static String string(DataInputStream in,int max)throws IOException{int n=in.readInt();if(n<0||n>max||n>in.available())throw new IOException("String size");return StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(in.readNBytes(n))).toString();}
     static void writeFrame(OutputStream target,Map<String,String> fields)throws IOException{ByteArrayOutputStream bytes=new ByteArrayOutputStream();DataOutputStream body=new DataOutputStream(bytes);body.writeInt(fields.size());for(var f:fields.entrySet())for(String text:new String[]{f.getKey(),f.getValue()}){byte[] value=text.getBytes(StandardCharsets.UTF_8);body.writeInt(value.length);body.write(value);}if(bytes.size()>FRAME)throw new IOException("Frame size");DataOutputStream out=new DataOutputStream(target);out.writeInt(bytes.size());bytes.writeTo(out);out.flush();}
     @Override public void close(){closed=true;try{if(server!=null)server.close();}catch(IOException ignored){}cleanup.shutdownNow();workers.shutdownNow();}
     public static void main(String[] args)throws Exception{

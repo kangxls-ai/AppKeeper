@@ -34,3 +34,44 @@ jobs:
           javac --release 21 -encoding UTF-8 -cp server/pigeon-relay/build/classes -d server/pigeon-relay/build/test-classes server/pigeon-relay/test/PigeonRelaySelfTest.java
           if [ "$RUNNER_OS" = "Windows" ]; then separator=';'; else separator=':'; fi
           java -cp "server/pigeon-relay/build/classes${separator}server/pigeon-relay/build/test-classes" PigeonRelaySelfTest server/pigeon-relay/build
+  release:
+    needs: relay
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RELEASE_TAG: pigeon-relay-v0.1.0-test.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Package and publish verified Java service
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash server/pigeon-relay/build.sh
+          cd server/pigeon-relay/build/dist
+          chmod +x start.sh
+          zip -r ../../../../PigeonRelay-0.1.0.zip .
+          cd ../../../..
+          unzip -t PigeonRelay-0.1.0.zip
+          if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
+            gh release create "$RELEASE_TAG" --target "$GITHUB_SHA" --draft --prerelease --title "Pigeon Relay 0.1.0 Java 21" --notes-file server/pigeon-relay/README.md
+          fi
+          test "$(gh release view "$RELEASE_TAG" --json targetCommitish --jq .targetCommitish)" = "$GITHUB_SHA"
+          gh release upload "$RELEASE_TAG" PigeonRelay-0.1.0.zip --clobber
+          gh release view "$RELEASE_TAG" --json assets > uploaded.json
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          asset = next(a for a in json.loads(Path('uploaded.json').read_text())['assets'] if a['name'] == 'PigeonRelay-0.1.0.zip')
+          assert asset['size'] == Path('PigeonRelay-0.1.0.zip').stat().st_size > 0
+          assert asset['state'] == 'uploaded'
+          PY
+          gh release edit "$RELEASE_TAG" --draft=false --prerelease
+          gh release view "$RELEASE_TAG" --json url >> "$GITHUB_STEP_SUMMARY"

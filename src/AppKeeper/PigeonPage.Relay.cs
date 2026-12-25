@@ -15,7 +15,7 @@ internal sealed partial class PigeonPage
         var enabled=new CheckBox{Content="启用统一转发 · 直连优先",IsChecked=state.Enabled};var ip=ModuleUi.Input(state.Host);var port=ModuleUi.Input(state.Port.ToString());
         var secret=new PasswordBox{Password=state.Secret,Margin=new(0,5,0,5)};var pin=ModuleUi.Input(state.Pin);var code=ModuleUi.Input();code.AcceptsReturn=true;code.MaxHeight=90;
         var window=ModuleUi.Dialog(this,"转发服务器设置",rows);
-        window.MaxHeight=Math.Min(720,SystemParameters.WorkArea.Height-60);window.Content=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
+        window.MaxHeight=Math.Min(720,SystemParameters.WorkArea.Height-60);window.Content=null;window.Content=new ScrollViewer{Content=rows,VerticalScrollBarVisibility=ScrollBarVisibility.Auto};
         rows.Children.Add(enabled);rows.Children.Add(ModuleUi.Text("服务器 IPv4"));rows.Children.Add(ip);rows.Children.Add(ModuleUi.Text("端口"));rows.Children.Add(port);rows.Children.Add(ModuleUi.Text("通讯密钥"));rows.Children.Add(secret);rows.Children.Add(ModuleUi.Text("服务器证书指纹"));rows.Children.Add(pin);
         rows.Children.Add(ModuleUi.Text("也可粘贴服务端 --config-code 生成的接入配置"));rows.Children.Add(code);
         rows.Children.Add(ModuleUi.Button("导入配置",()=>Action(()=>{var c=PigeonService.ParseRelayConfig(code.Text);ip.Text=c.Host;port.Text=c.Port.ToString();secret.Password=c.Secret;pin.Text=c.Pin;enabled.IsChecked=true;code.Clear();})));
