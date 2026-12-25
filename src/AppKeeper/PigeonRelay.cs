@@ -53,6 +53,7 @@ internal sealed partial class PigeonService
     public PigeonRelayConfig RelayConfig { get { lock(gate)return data.Relay; } }
     public string Route(string peer)=>route.GetValueOrDefault(peer,"等待连接");
     private PigeonItem[] HistoryAll(){lock(gate)return data.Items.ToArray();}
+    private void QueuedState(Guid id,string state)=>Edit(d=>{var current=d.Items.FirstOrDefault(i=>i.Id==id&&i.Outgoing&&i.State=="queued");if(current!=null)Replace(d.Items,i=>i.Id==id,current with{State=state});});
     internal static bool ValidSecret(string? value){try{return value!=null&&Convert.FromBase64String(value).Length==32;}catch(FormatException){return false;}}
     public void ResetProtocol()
     {
@@ -128,14 +129,18 @@ internal sealed partial class PigeonService
                 }
                 foreach(var receipt in await RelayQuery(new(){{"op","receipts"}},true,token)){
                     if(!Guid.TryParse(receipt.GetValueOrDefault("id"),out var id))continue;var state=receipt.GetValueOrDefault("state");
-                    if(state is "delivered" or "expired"){if(HistoryAll().Any(i=>i.Id==id&&i.Outgoing&&i.Kind=="text"&&i.State=="queued"))SetState(id,state=="delivered"?"sent":"expired");await RelayQuery(new(){{"op","forget"},{"id",id.ToString()}},false,token);}
+                    if(state is "delivered" or "expired"){if(HistoryAll().Any(i=>i.Id==id&&i.Outgoing&&i.Kind=="text"&&i.State=="queued"))QueuedState(id,state=="delivered"?"sent":"expired");await RelayQuery(new(){{"op","forget"},{"id",id.ToString()}},false,token);}
+                }
+                foreach(var item in HistoryAll().Where(i=>i.Outgoing&&i.State=="sent"&&i.Envelope!=null).Take(32)){
+                    await RelayQuery(new(){{"op","discard"},{"id",item.Id.ToString()}},false,token);
+                    Edit(d=>{var current=d.Items.FirstOrDefault(i=>i.Id==item.Id);if(current!=null)Replace(d.Items,i=>i.Id==item.Id,current with{Envelope=null});});
                 }
                 foreach(var item in HistoryAll().Where(i=>i.Outgoing&&i.Kind=="text"&&i.State=="queued").Take(32)){
                     var peer=Peers().FirstOrDefault(p=>p.Key==item.Peer&&p.State=="paired"&&ValidSecret(p.Secret));if(peer==null||Online(peer.Key)&&Route(peer.Key)=="局域网直连"||!peer.Pull&&!directFailed.ContainsKey(peer.Key)||peer.Pull&&DateTimeOffset.UtcNow-item.At<TimeSpan.FromSeconds(6))continue;
-                    var expiry=item.At.AddDays(7);if(expiry<=DateTimeOffset.UtcNow){SetState(item.Id,"expired");continue;}
-                    var envelope=item.Envelope;if(envelope==null){envelope=SealText(peer.Secret!,key,peer.Key,item.Id,item.Value);Edit(d=>Replace(d.Items,i=>i.Id==item.Id,item with{Envelope=envelope}));}
+                    var expiry=item.At.AddDays(7);if(expiry<=DateTimeOffset.UtcNow){QueuedState(item.Id,"expired");continue;}
+                    var envelope=item.Envelope;if(envelope==null){envelope=SealText(peer.Secret!,key,peer.Key,item.Id,item.Value);Edit(d=>{var current=d.Items.FirstOrDefault(i=>i.Id==item.Id);if(current!=null)Replace(d.Items,i=>i.Id==item.Id,current with{Envelope=envelope});});}
                     var result=await RelayQuery(new(){{"op","put"},{"to",peer.Key},{"id",item.Id.ToString()},{"body",envelope},{"expires",expiry.ToUnixTimeMilliseconds().ToString()}},false,token);
-                    var state=result[0].GetValueOrDefault("op");if(state=="delivered")SetState(item.Id,"sent");else if(state=="expired")SetState(item.Id,"expired");else if(state!="queued")throw new IOException("服务器未确认暂存。");
+                    var state=result[0].GetValueOrDefault("op");if(state=="delivered")QueuedState(item.Id,"sent");else if(state=="expired")QueuedState(item.Id,"expired");else if(state!="queued")throw new IOException("服务器未确认暂存。");
                 }
             }
         }catch(Exception e)when(e is not OutOfMemoryException){if(token.IsCancellationRequested)break;RelayStatus="转发暂不可用，请检查服务器地址、端口、密钥和证书指纹；本地消息保留。";}

@@ -77,7 +77,7 @@ public sealed partial class MacApp : Application
             if(MacPlatform.TestRoot!=null)
             {
                 var sample=Path.Combine(state.Root,"示例资料.txt");File.WriteAllText(sample,"界面验收示例数据");state.Data.Tags.Add("办公");state.Add(sample,"办公");state.Visit(state.Data.Entries[0]);
-                ModuleFiles.Write(Path.Combine(state.Root,"AppKeeper.pigeon.json"),new PigeonData{Peers=[new("ui-peer","示例 Windows 电脑","127.0.0.2",1,"paired",false)],Items=[new(Guid.NewGuid(),"ui-peer",false,"text","中文消息与部分选择复制\n第二行",DateTimeOffset.Now,"saved",Unread:true),new(Guid.NewGuid(),"ui-peer",false,"file","示例资料.txt",DateTimeOffset.Now,"saved",Path:sample)]});
+                ModuleFiles.Write(Path.Combine(state.Root,"AppKeeper.pigeon.json"),new PigeonData{Protocol=2,Peers=[new("ui-peer","示例 Windows 电脑","127.0.0.2",1,"paired",false)],Items=[new(Guid.NewGuid(),"ui-peer",false,"text","中文消息与部分选择复制\n第二行",DateTimeOffset.Now,"saved",Unread:true),new(Guid.NewGuid(),"ui-peer",false,"file","示例资料.txt",DateTimeOffset.Now,"saved",Path:sample)]});
             }
             instance=Program.InstanceLease??throw new InvalidOperationException("启动时未取得进程锁。");
             pigeon = new PigeonService(state.Root);

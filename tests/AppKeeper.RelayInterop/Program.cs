@@ -19,7 +19,7 @@ var server=StartServer();PigeonService? a=null,b=null;
 try{
     var ar=Path.Combine(root,"a");var br=Path.Combine(root,"b");Directory.CreateDirectory(ar);Directory.CreateDirectory(br);
     var ap=Port();var bp=Port();ModuleFiles.Write(Path.Combine(ar,"AppKeeper.pigeon.json"),new PigeonData{Protocol=2,Port=ap});ModuleFiles.Write(Path.Combine(br,"AppKeeper.pigeon.json"),new PigeonData{Protocol=2,Port=bp});
-    a=new PigeonService(ar,startDiscovery:false,advertisedAddresses:["192.0.2.1"]);b=new PigeonService(br,startDiscovery:false,advertisedAddresses:["192.0.2.2"]);
+    string[] advertisedA=["192.0.2.1"],advertisedB=["192.0.2.2"];a=new PigeonService(ar,startDiscovery:false,advertisedAddresses:advertisedA);b=new PigeonService(br,startDiscovery:false,advertisedAddresses:advertisedB);
     a.ConfigureRelay(relay);b.ConfigureRelay(relay);await Wait(()=>a.RelayStatus.Contains("已连接")&&b.RelayStatus.Contains("已连接"),"relay access");await Task.Delay(1000);
     var code=await b.CreatePairCode();var peer=await a.PairCode(code);await Wait(()=>b.Peers().Any(p=>p.State=="incoming"),"paired relay offer");var ak=b.Peers().Single().Key;var bk=peer.Key;b.Allow(ak,false);await Wait(()=>a.Peers().Single().State=="paired","remote confirmation");
     Assert(a.Peers().Single().Secret==b.Peers().Single().Secret,"pair key exchanged over inner TLS");
@@ -29,10 +29,10 @@ try{
     b.Dispose();b=null;var offline="服务器不能读取的离线文字 "+Guid.NewGuid();a.SendText(bk,offline);var id=a.History(bk).Single(i=>i.Value==offline).Id;
     await Wait(()=>Directory.GetFiles(Path.Combine(home,"data"),"*"+id+".properties").Length==1,"durable encrypted mail");var record=Directory.GetFiles(Path.Combine(home,"data"),"*"+id+".properties").Single();Assert(!(await File.ReadAllTextAsync(record)).Contains(offline),"server stores no plaintext");
     server.Kill(true);await server.WaitForExitAsync();server.Dispose();server=StartServer();
-    b=new PigeonService(br,startDiscovery:false,advertisedAddresses:["192.0.2.2"]);await Wait(()=>b.History(ak).Any(i=>i.Id==id),"offline text after server and receiver restart",80);await Wait(()=>a.History(bk).Single(i=>i.Id==id).State=="sent","durable receipt",80);Assert(b.History(ak).Count(i=>i.Id==id)==1,"no duplicates");
+    b=new PigeonService(br,startDiscovery:false,advertisedAddresses:advertisedB);await Wait(()=>b.History(ak).Any(i=>i.Id==id),"offline text after server and receiver restart",80);await Wait(()=>a.History(bk).Single(i=>i.Id==id).State=="sent","durable receipt",80);Assert(b.History(ak).Count(i=>i.Id==id)==1,"no duplicates");
     Assert(!File.Exists(record)||!File.ReadAllText(record).Contains("body="),"ciphertext deleted after durable receiver acknowledgment");
     Console.WriteLine("PASS: offline ciphertext survives server restart, deduplicates and deletes after receiver acknowledgment");
-    a.Configure(ap,a.Settings.Share,a.Settings.Limit,a.Peers().Single() with{Address="127.0.0.1",Port=bp});a.SendText(bk,"优先直连");await Wait(()=>b.History(ak).Any(i=>i.Value=="优先直连"),"LAN recovery");Assert(a.Route(bk)=="局域网直连","LAN bypasses relay");Console.WriteLine("PASS: direct route resumes automatically and bypasses relay");
+    advertisedB[0]="127.0.0.1";await Wait(()=>a.Route(bk)=="局域网直连","automatic LAN probe recovery");a.SendText(bk,"优先直连");await Wait(()=>b.History(ak).Any(i=>i.Value=="优先直连"),"LAN recovery");Assert(a.Route(bk)=="局域网直连","LAN bypasses relay");Console.WriteLine("PASS: direct route resumes automatically and bypasses relay");
     var saved=relay;a.ConfigureRelay(relay with{Secret=new string('x',40)});try{await a.TestRelay();throw new Exception("bad key accepted");}catch(Exception e)when(e is IOException or System.Security.Authentication.AuthenticationException){}a.ConfigureRelay(saved);
     var sk=Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));var encrypted=PigeonService.SealText(sk,ak,bk,id,"完整性校验");Assert(PigeonService.OpenText(sk,ak,bk,id,encrypted)=="完整性校验","standard AEAD interoperability");
     try{PigeonService.OpenText(sk,bk,ak,id,encrypted);throw new Exception("wrong recipient accepted");}catch(CryptographicException){}

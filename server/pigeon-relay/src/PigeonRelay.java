@@ -127,10 +127,11 @@ public final class PigeonRelay implements AutoCloseable {
                 case "invite" -> {rate("invite:"+identity,20);if(invites.size()>4096)throw new IOException("Invite limit");String code;do{code=String.format("%06d",random.nextInt(1000000));}while(invites.putIfAbsent(code,new Invite(identity,System.currentTimeMillis()+300000))!=null);writeFrame(socket.getOutputStream(),Map.of("op","invite","code",code));}
                 case "resolve" -> {rate("resolve:"+identity,8);Invite offer=invites.remove(request.get("code"));Device d=offer==null||offer.expiry<System.currentTimeMillis()?null:devices.get(offer.key);if(d==null)writeFrame(socket.getOutputStream(),Map.of("op","missing"));else writeFrame(socket.getOutputStream(),Map.of("op","device","key",d.key,"name",d.name,"hosts",d.hosts,"port",d.port));}
                 case "put" -> put(identity,request,socket);
-                case "fetch" -> {synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("to"))&&"queued".equals(m.getProperty("state"))).limit(32).toList())writeFrame(socket.getOutputStream(),Map.of("op","mail","from",item.getProperty("from"),"id",item.getProperty("id"),"body",item.getProperty("body")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
+                case "fetch" -> {collect(System.currentTimeMillis());synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("to"))&&"queued".equals(m.getProperty("state"))).limit(32).toList())writeFrame(socket.getOutputStream(),Map.of("op","mail","from",item.getProperty("from"),"id",item.getProperty("id"),"body",item.getProperty("body")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
                 case "ack" -> {String from=request.get("from");validateKey(from);String id=uuid(request.get("id"));synchronized(mail){Properties item=mail.get(from+"-"+id);if(item!=null&&identity.equals(item.getProperty("to"))){item.setProperty("state","delivered");item.remove("body");item.setProperty("keepUntil",""+(System.currentTimeMillis()+WEEK));persist(item);}}writeFrame(socket.getOutputStream(),Map.of("op","ok"));}
-                case "receipts" -> {synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("from"))&&!"queued".equals(m.getProperty("state"))).limit(64).toList())writeFrame(socket.getOutputStream(),Map.of("op","receipt","id",item.getProperty("id"),"state",item.getProperty("state")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
+                case "receipts" -> {collect(System.currentTimeMillis());synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("from"))&&!"queued".equals(m.getProperty("state"))).limit(64).toList())writeFrame(socket.getOutputStream(),Map.of("op","receipt","id",item.getProperty("id"),"state",item.getProperty("state")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
                 case "forget" -> {String id=uuid(request.get("id"));synchronized(mail){Properties item=mail.get(identity+"-"+id);if(item!=null&&!"queued".equals(item.getProperty("state"))){Files.deleteIfExists(record(item));mail.remove(identity+"-"+id);}}writeFrame(socket.getOutputStream(),Map.of("op","ok"));}
+                case "discard" -> {String id=uuid(request.get("id"));synchronized(mail){Properties item=mail.remove(identity+"-"+id);if(item!=null)Files.deleteIfExists(record(item));}writeFrame(socket.getOutputStream(),Map.of("op","ok"));}
                 default -> throw new IOException("Unsupported operation");
             }
         }catch(Exception e){/* No secrets, contents or credentials in request logs. */}
@@ -149,7 +150,7 @@ public final class PigeonRelay implements AutoCloseable {
         if(waiter==null){writeFrame(source.getOutputStream(),Map.of("op","offline"));return;}
         Waiter selected=waiter;
         try{
-            source.setSoTimeout(60000);selected.socket.setSoTimeout(60000);
+            source.setSoTimeout(300000);selected.socket.setSoTimeout(300000);
             writeFrame(selected.socket.getOutputStream(),Map.of("op","ready","peer",from));
             writeFrame(source.getOutputStream(),Map.of("op","ready","peer",target));
             var a=workers.submit(()->pump(source,selected.socket));

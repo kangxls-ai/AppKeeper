@@ -212,12 +212,15 @@ internal sealed partial class PigeonService : IDisposable
         var fingerprint = PigeonWire.Fingerprint(stream.RemoteCertificate!);
         if (fingerprint == key)
             throw new InvalidOperationException("无法与本机配对。");
-        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var previous=Peers().FirstOrDefault(p=>p.Key==fingerprint);
+        var secret = ValidSecret(previous?.Secret) ? previous!.Secret! : Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        if(previous==null)Edit(d=>d.Peers.Add(new(fingerprint,"设备",ip.ToString(),port,"outgoing",auto,Secret:secret)));
         var answer = await Exchange(stream, new("pair", Name: Environment.MachineName, Port: Settings.Port, Secret: secret), timeout.Token);
         if (answer.Op is not ("pending" or "paired"))
             throw new InvalidOperationException("对方未接受配对请求。");
+        if(ValidSecret(answer.Secret))secret=answer.Secret!;
         var peer = new PigeonPeer(fingerprint, CleanName(answer.Name), ip.ToString(), port,
-            answer.Op == "paired" ? "paired" : "outgoing", auto, Secret: secret);
+            answer.Op == "paired" ? "paired" : Peers().Any(p=>p.Key==fingerprint&&p.State=="incoming") ? "incoming" : "outgoing", previous?.Auto??auto, Secret: secret);
         Edit(d => Replace(d.Peers, p => p.Key == peer.Key, peer));
         return peer;
     }
@@ -450,6 +453,9 @@ internal sealed partial class PigeonService : IDisposable
                 var peer = Peers().FirstOrDefault(item => item.Key == remote);
                 if (packet.Op == "pair")
                 {
+                    if(peer?.State=="outgoing"&&string.CompareOrdinal(remote,key)<0&&ValidSecret(packet.Secret)){
+                        ChangePeer(remote,p=>p with{State="incoming",Secret=packet.Secret,Pull=packet.Transport=="pull-v1"});peer=Peers().First(p=>p.Key==remote);
+                    }
                     if (peer == null && ValidSecret(packet.Secret) && packet.Port is > 0 and <= 65535 && Peers().Length < 256 &&
                         client.Client.RemoteEndPoint is IPEndPoint endpoint)
                     {
@@ -460,7 +466,7 @@ internal sealed partial class PigeonService : IDisposable
                     await PigeonWire.Send(stream, new(peer?.State switch
                     {
                         "paired" => "paired", "incoming" or "outgoing" => "pending", _ => "rejected"
-                    }, Name: Environment.MachineName), timeout.Token);
+                    }, Name: Environment.MachineName, Secret: peer?.State is "incoming" or "outgoing" or "paired" ? peer.Secret : null), timeout.Token);
                 }
                 else if (peer?.State == "paired")
                 {
@@ -650,7 +656,7 @@ internal sealed partial class PigeonService : IDisposable
             {
                 var answer = await Request(peer, new("pair", Name: Environment.MachineName, Port: Settings.Port, Secret: peer.Secret), token);
                 if (answer.Op is "paired" or "rejected")
-                    ChangePeer(peer.Key, p => p with { State = answer.Op });
+                    ChangePeer(peer.Key, p => p with { State = answer.Op, Secret=ValidSecret(answer.Secret)?answer.Secret:p.Secret });
                 return;
             }
 
