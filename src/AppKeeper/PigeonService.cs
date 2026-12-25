@@ -493,6 +493,7 @@ internal sealed partial class PigeonService : IDisposable
             catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException or
                 OperationCanceledException or JsonException or UnauthorizedAccessException or CryptographicException or ArgumentException or InvalidOperationException or ObjectDisposedException)
             {
+                ReceiveError?.Invoke(ex);
                 if (ex is AuthenticationException or CryptographicException)
                     receiveWarning = "接收连接身份验证失败，请核对双方配对信息。";
                 else if (ex is UnauthorizedAccessException)

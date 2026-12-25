@@ -157,7 +157,7 @@ public final class PigeonRelay implements AutoCloseable {
             pump(selected.socket,source);a.get(10,TimeUnit.SECONDS);
         }finally{selected.done.complete(true);try{selected.socket.close();}catch(IOException ignored){}}
     }
-    static void pump(SSLSocket in,SSLSocket out){try{byte[] buffer=new byte[65536];for(int n;(n=in.getInputStream().read(buffer))>=0;){out.getOutputStream().write(buffer,0,n);out.getOutputStream().flush();}}catch(IOException ignored){}finally{try{out.close();}catch(IOException ignored){}}}
+    static void pump(SSLSocket in,SSLSocket out){try{byte[] buffer=new byte[65536];for(int n;(n=in.getInputStream().read(buffer))>=0;){out.getOutputStream().write(buffer,0,n);out.getOutputStream().flush();}}catch(IOException ignored){}finally{try{out.shutdownOutput();}catch(IOException ignored){}}}
     void put(String from,Map<String,String> r,SSLSocket socket)throws Exception{
         String id=uuid(r.get("id")),to=r.get("to"),body=r.get("body");validateKey(to);
         if(from.equals(to)||body==null||body.length()>24576||Base64.getDecoder().decode(body).length>18000)throw new IOException("Invalid envelope");

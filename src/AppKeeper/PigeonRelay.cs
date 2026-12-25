@@ -50,6 +50,7 @@ internal sealed partial class PigeonService
     private readonly ConcurrentDictionary<string,DateTimeOffset> directFailed=new();
     public bool NeedsReset { get; private set; }
     public string RelayStatus { get; private set; } = "";
+    internal Action<Exception>? ReceiveError;
     public PigeonRelayConfig RelayConfig { get { lock(gate)return data.Relay; } }
     public string Route(string peer)=>route.GetValueOrDefault(peer,"等待连接");
     private PigeonItem[] HistoryAll(){lock(gate)return data.Items.ToArray();}
