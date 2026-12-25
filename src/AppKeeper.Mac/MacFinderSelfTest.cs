@@ -24,8 +24,12 @@ internal static class MacFinderSelfTest
             using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(30));
             try{await process.WaitForExitAsync(timeout.Token);}catch{process.Kill(true);throw;}
             var log=await stdout+await stderr;if(process.ExitCode!=0)throw new Exception("Automator workflow failed: "+log);
-            for(var i=0;i<40&&!File.Exists(output);i++)await Task.Delay(50);
-            if(!File.Exists(output)||!File.ReadAllLines(output).SequenceEqual(["--add",sample]))throw new Exception("Automator lost literal Unicode/space/quote arguments: "+log);
+            var matched=false;
+            for(var i=0;i<200;i++){
+                if(File.Exists(output)&&File.ReadAllLines(output).SequenceEqual(["--add",sample])){matched=true;break;}
+                await Task.Delay(50);
+            }
+            if(!matched)throw new Exception("Automator lost literal Unicode/space/quote arguments: "+log+" actual="+(File.Exists(output)?string.Join(" | ",File.ReadAllLines(output)):"missing"));
             Console.WriteLine("PASS: native Automator file Quick Action executes with literal Unicode/space/quote arguments");
         }
         MacFinderIntegration.Apply(executable,false,services);
