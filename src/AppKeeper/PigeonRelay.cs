@@ -47,12 +47,13 @@ internal sealed partial class PigeonService
     private int relayStarted, disposed;
     private readonly ConcurrentDictionary<string,Dictionary<string,string>> relayDevices=new();
     private readonly ConcurrentDictionary<string,string> route=new();
+    private readonly ConcurrentDictionary<string,string> incomingRoute=new();
     private readonly ConcurrentDictionary<string,DateTimeOffset> directFailed=new();
     public bool NeedsReset { get; private set; }
     public string RelayStatus { get; private set; } = "";
     internal Action<Exception>? ReceiveError { get; set; }
     public PigeonRelayConfig RelayConfig { get { lock(gate)return data.Relay; } }
-    public string Route(string peer)=>route.GetValueOrDefault(peer,"等待连接");
+    public string Route(string peer)=>route.GetValueOrDefault(peer,incomingRoute.GetValueOrDefault(peer,"等待连接"));
     private PigeonItem[] HistoryAll(){lock(gate)return data.Items.ToArray();}
     private void QueuedState(Guid id,string state)=>Edit(d=>{var current=d.Items.FirstOrDefault(i=>i.Id==id&&i.Outgoing&&i.State=="queued");if(current!=null)Replace(d.Items,i=>i.Id==id,current with{State=state});});
     internal static bool ValidSecret(string? value){try{return value!=null&&Convert.FromBase64String(value).Length==32;}catch(FormatException){return false;}}

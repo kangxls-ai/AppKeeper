@@ -451,7 +451,8 @@ internal sealed partial class PigeonService : IDisposable
                 var remote = PigeonWire.Fingerprint(stream.RemoteCertificate!);
                 var packet = await PigeonWire.Read(stream, timeout.Token);
                 var peer = Peers().FirstOrDefault(item => item.Key == remote);
-                if (packet.Op == "pair")
+                if(packet.Op=="probe")await PigeonWire.Send(stream,new("ok",Name:Environment.MachineName),timeout.Token);
+                else if (packet.Op == "pair")
                 {
                     if(peer?.State=="outgoing"&&string.CompareOrdinal(remote,key)<0&&ValidSecret(packet.Secret)){
                         ChangePeer(remote,p=>p with{State="incoming",Secret=packet.Secret,Pull=packet.Transport=="pull-v1"});peer=Peers().First(p=>p.Key==remote);
@@ -478,7 +479,7 @@ internal sealed partial class PigeonService : IDisposable
                     // or a TCP source port as the peer's listening endpoint.
                     if(relaySender == null) RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);
                     online[remote] = DateTimeOffset.UtcNow;
-                    route[remote] = relaySender == null ? "局域网直连" : "服务器转发";
+                    incomingRoute[remote] = relaySender == null ? "局域网直连" : "服务器转发";
                     if (packet.Op == "pull")
                         await PullMessage(stream,peer,timeout);
                     else if (packet.Op == "offer")
