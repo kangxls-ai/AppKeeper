@@ -28,6 +28,7 @@ public final class PigeonRelay implements AutoCloseable {
     final ConcurrentHashMap<String, Invite> invites = new ConcurrentHashMap<>();
     final ConcurrentHashMap<String, Window> rates = new ConcurrentHashMap<>();
     final Map<String, Properties> mail = new HashMap<>();
+    long nextSequence;
     final ScheduledExecutorService cleanup = Executors.newSingleThreadScheduledExecutor();
     final SecureRandom random = new SecureRandom();
     SSLServerSocket server;
@@ -84,6 +85,7 @@ public final class PigeonRelay implements AutoCloseable {
             if(mail.size()>=100000)throw new IOException("Mailbox exceeds startup limit");
             if(Files.size(path)>FRAME*2L)throw new IOException("Oversized mailbox record");
             Properties item=read(path); validateKey(item.getProperty("from")); validateKey(item.getProperty("to")); UUID.fromString(item.getProperty("id"));
+            nextSequence=Math.max(nextSequence,Long.parseLong(item.getProperty("seq",item.getProperty("expires"))));
             item.remove("body");mail.put(item.getProperty("from")+"-"+item.getProperty("id"),item);
         }}
         collect(System.currentTimeMillis());
@@ -127,7 +129,7 @@ public final class PigeonRelay implements AutoCloseable {
                 case "invite" -> {rate("invite:"+identity,20);if(invites.size()>4096)throw new IOException("Invite limit");String code;do{code=String.format("%06d",random.nextInt(1000000));}while(invites.putIfAbsent(code,new Invite(identity,System.currentTimeMillis()+300000))!=null);writeFrame(socket.getOutputStream(),Map.of("op","invite","code",code));}
                 case "resolve" -> {rate("resolve:"+identity,8);Invite offer=invites.remove(request.get("code"));Device d=offer==null||offer.expiry<System.currentTimeMillis()?null:devices.get(offer.key);if(d==null)writeFrame(socket.getOutputStream(),Map.of("op","missing"));else writeFrame(socket.getOutputStream(),Map.of("op","device","key",d.key,"name",d.name,"hosts",d.hosts,"port",d.port));}
                 case "put" -> put(identity,request,socket);
-                case "fetch" -> {collect(System.currentTimeMillis());synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("to"))&&"queued".equals(m.getProperty("state"))).limit(32).toList())writeFrame(socket.getOutputStream(),Map.of("op","mail","from",item.getProperty("from"),"id",item.getProperty("id"),"body",read(record(item)).getProperty("body")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
+                case "fetch" -> {collect(System.currentTimeMillis());synchronized(mail){for(Properties item:pendingFor(identity))writeFrame(socket.getOutputStream(),Map.of("op","mail","from",item.getProperty("from"),"id",item.getProperty("id"),"body",read(record(item)).getProperty("body")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
                 case "ack" -> {String from=request.get("from");validateKey(from);String id=uuid(request.get("id"));synchronized(mail){Properties item=mail.get(from+"-"+id);if(item!=null&&identity.equals(item.getProperty("to"))){item.setProperty("state","delivered");item.remove("body");item.setProperty("keepUntil",""+(System.currentTimeMillis()+WEEK));persist(item);}}writeFrame(socket.getOutputStream(),Map.of("op","ok"));}
                 case "receipts" -> {collect(System.currentTimeMillis());synchronized(mail){for(Properties item:mail.values().stream().filter(m->identity.equals(m.getProperty("from"))&&!"queued".equals(m.getProperty("state"))).limit(64).toList())writeFrame(socket.getOutputStream(),Map.of("op","receipt","id",item.getProperty("id"),"state",item.getProperty("state")));}writeFrame(socket.getOutputStream(),Map.of("op","end"));}
                 case "forget" -> {String id=uuid(request.get("id"));synchronized(mail){Properties item=mail.get(identity+"-"+id);if(item!=null&&!"queued".equals(item.getProperty("state"))){Files.deleteIfExists(record(item));mail.remove(identity+"-"+id);}}writeFrame(socket.getOutputStream(),Map.of("op","ok"));}
@@ -164,7 +166,7 @@ public final class PigeonRelay implements AutoCloseable {
         long now=System.currentTimeMillis(),expiry=Long.parseLong(r.get("expires"));if(expiry>now+WEEK+60000)throw new IOException("Invalid expiry");
         synchronized(mail){String key=from+"-"+id;Properties item=mail.get(key);
             if(item==null){if(mail.size()>=Integer.parseInt(config.getProperty("maxMessages"))||mail.values().stream().filter(v->from.equals(v.getProperty("from"))).count()>=Integer.parseInt(config.getProperty("maxMessagesPerSender")))throw new IOException("Mailbox quota");
-                item=new Properties();item.setProperty("from",from);item.setProperty("to",to);item.setProperty("id",id);item.setProperty("expires",""+expiry);item.setProperty("keepUntil",""+(Math.max(now,expiry)+WEEK));item.setProperty("state",expiry<=now?"expired":"queued");if(expiry>now)item.setProperty("body",body);persist(item);item.remove("body");mail.put(key,item);
+                item=new Properties();item.setProperty("from",from);item.setProperty("to",to);item.setProperty("id",id);item.setProperty("expires",""+expiry);nextSequence=Math.incrementExact(nextSequence);item.setProperty("seq",""+nextSequence);item.setProperty("keepUntil",""+(Math.max(now,expiry)+WEEK));item.setProperty("state",expiry<=now?"expired":"queued");if(expiry>now)item.setProperty("body",body);persist(item);item.remove("body");mail.put(key,item);
             }else if(!to.equals(item.getProperty("to")))throw new IOException("ID conflict");
             writeFrame(socket.getOutputStream(),Map.of("op",item.getProperty("state")));
         }
@@ -176,6 +178,7 @@ public final class PigeonRelay implements AutoCloseable {
     }
     void rate(String id,int limit)throws IOException{if(rates.size()>8192&&!rates.containsKey(id))throw new IOException("Busy");Window w=rates.computeIfAbsent(id,k->new Window());synchronized(w){if(System.currentTimeMillis()-w.start>60000){w.start=System.currentTimeMillis();w.count=0;}if(++w.count>limit)throw new IOException("Rate limit");}}
     Path record(Properties p){return spool.resolve(p.getProperty("from")+"-"+p.getProperty("id")+".properties");}
+    List<Properties> pendingFor(String receiver){return mail.values().stream().filter(m->receiver.equals(m.getProperty("to"))&&"queued".equals(m.getProperty("state"))).sorted(Comparator.comparingLong(m->Long.parseLong(m.getProperty("seq",m.getProperty("expires"))))).limit(32).toList();}
     void persist(Properties p)throws IOException{atomic(record(p),p);}
     static String uuid(String id){UUID v=UUID.fromString(id);if(!v.toString().equals(id))throw new IllegalArgumentException("Invalid UUID");return id;}
     static void validateKey(String key){if(key==null||!key.matches("[A-F0-9]{64}"))throw new IllegalArgumentException("Invalid identity");}
