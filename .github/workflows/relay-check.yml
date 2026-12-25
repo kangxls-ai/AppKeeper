@@ -27,3 +27,10 @@ jobs:
         run: bash server/pigeon-relay/build.sh
       - name: Test actual Java and desktop interoperability
         run: dotnet run --project tests/AppKeeper.RelayInterop -c Release -- server/pigeon-relay/build/classes server/pigeon-relay/build/interop
+      - name: Test frame limits and durable seven-day expiration
+        shell: bash
+        run: |
+          mkdir -p server/pigeon-relay/build/test-classes
+          javac --release 21 -encoding UTF-8 -cp server/pigeon-relay/build/classes -d server/pigeon-relay/build/test-classes server/pigeon-relay/test/PigeonRelaySelfTest.java
+          if [ "$RUNNER_OS" = "Windows" ]; then separator=';'; else separator=':'; fi
+          java -cp "server/pigeon-relay/build/classes${separator}server/pigeon-relay/build/test-classes" PigeonRelaySelfTest server/pigeon-relay/build

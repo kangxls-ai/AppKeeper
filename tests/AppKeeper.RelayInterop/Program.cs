@@ -30,7 +30,7 @@ try{
     await Wait(()=>Directory.GetFiles(Path.Combine(home,"data"),"*"+id+".properties").Length==1,"durable encrypted mail");var record=Directory.GetFiles(Path.Combine(home,"data"),"*"+id+".properties").Single();Assert(!(await File.ReadAllTextAsync(record)).Contains(offline),"server stores no plaintext");
     server.Kill(true);await server.WaitForExitAsync();server.Dispose();server=StartServer();
     b=new PigeonService(br,startDiscovery:false,advertisedAddresses:advertisedB);await Wait(()=>b.History(ak).Any(i=>i.Id==id),"offline text after server and receiver restart",80);await Wait(()=>a.History(bk).Single(i=>i.Id==id).State=="sent","durable receipt",80);Assert(b.History(ak).Count(i=>i.Id==id)==1,"no duplicates");
-    Assert(!File.Exists(record)||!File.ReadAllText(record).Contains("body="),"ciphertext deleted after durable receiver acknowledgment");
+    await Wait(()=>!File.Exists(record)||!File.ReadAllText(record).Contains("body="),"ciphertext deleted after durable receiver acknowledgment");
     Console.WriteLine("PASS: offline ciphertext survives server restart, deduplicates and deletes after receiver acknowledgment");
     advertisedB[0]="127.0.0.1";await Wait(()=>a.Route(bk)=="局域网直连","automatic LAN probe recovery");a.SendText(bk,"优先直连");await Wait(()=>b.History(ak).Any(i=>i.Value=="优先直连"),"LAN recovery");Assert(a.Route(bk)=="局域网直连","LAN bypasses relay");Console.WriteLine("PASS: direct route resumes automatically and bypasses relay");
     var saved=relay;a.ConfigureRelay(relay with{Secret=new string('x',40)});try{await a.TestRelay();throw new Exception("bad key accepted");}catch(Exception e)when(e is IOException or System.Security.Authentication.AuthenticationException){}a.ConfigureRelay(saved);

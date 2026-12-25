@@ -44,13 +44,13 @@ internal sealed partial class PigeonService
 {
     private readonly bool networkRequested, discoveryRequested;
     private readonly string[]? relayAddresses;
-    private int relayStarted;
+    private int relayStarted, disposed;
     private readonly ConcurrentDictionary<string,Dictionary<string,string>> relayDevices=new();
     private readonly ConcurrentDictionary<string,string> route=new();
     private readonly ConcurrentDictionary<string,DateTimeOffset> directFailed=new();
     public bool NeedsReset { get; private set; }
     public string RelayStatus { get; private set; } = "";
-    internal Action<Exception>? ReceiveError;
+    internal Action<Exception>? ReceiveError { get; set; }
     public PigeonRelayConfig RelayConfig { get { lock(gate)return data.Relay; } }
     public string Route(string peer)=>route.GetValueOrDefault(peer,"等待连接");
     private PigeonItem[] HistoryAll(){lock(gate)return data.Items.ToArray();}

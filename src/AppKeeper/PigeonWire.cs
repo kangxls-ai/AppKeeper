@@ -68,9 +68,15 @@ internal static class PigeonWire
         return (BinaryPrimitives.ReadUInt32LittleEndian(digest) % 1_000_000).ToString("D6");
     }
 
-    internal static SslStream Encrypted(Stream stream, string? expected = null) =>
-        new(stream, leaveInnerStreamOpen: false, (_, certificate, _, _) =>
-            certificate != null && (expected == null || Fingerprint(certificate) == expected));
+    private sealed class OwnedTlsStream(Stream stream,string? expected) : SslStream(stream,false,
+        (_,certificate,_,_)=>certificate!=null&&(expected==null||Fingerprint(certificate)==expected))
+    {
+        internal X509Certificate2? Identity;
+        protected override void Dispose(bool disposing){try{base.Dispose(disposing);}finally{if(disposing)Identity?.Dispose();}}
+        public override async ValueTask DisposeAsync(){try{await base.DisposeAsync();}finally{Identity?.Dispose();}}
+    }
+    internal static SslStream Encrypted(Stream stream, string? expected = null) =>new OwnedTlsStream(stream,expected);
+    internal static X509Certificate2 OwnIdentity(SslStream stream,X509Certificate2 certificate){((OwnedTlsStream)stream).Identity=certificate;return certificate;}
 
     internal static SslClientAuthenticationOptions ClientOptions(X509Certificate2 identity) => new()
     {

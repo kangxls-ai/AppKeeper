@@ -444,7 +444,7 @@ internal sealed partial class PigeonService : IDisposable
                 using var stream = PigeonWire.Encrypted(transport ?? client.GetStream(), relaySender);
                 await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
-                    ServerCertificate = identity, ClientCertificateRequired = true,
+                    ServerCertificate = PigeonWire.OwnIdentity(stream,ConnectionIdentity()), ClientCertificateRequired = true,
                     EnabledSslProtocols = SslProtocols.Tls12 | SslProtocols.Tls13,
                     CertificateRevocationCheckMode = X509RevocationMode.NoCheck
                 }, timeout.Token);
@@ -819,7 +819,8 @@ internal sealed partial class PigeonService : IDisposable
         }
         throw new IOException("无法连接对方的 IP / 端口。请检查 Windows 防火墙专用网络权限，以及 Wi-Fi 与有线网络是否互通。", failure);
     }
-    private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(identity), token);
+    private X509Certificate2 ConnectionIdentity(){lock(gate){stop.Token.ThrowIfCancellationRequested();return new X509Certificate2(identity);}}
+    private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(PigeonWire.OwnIdentity(stream,ConnectionIdentity())), token);
 
     private static async Task<PigeonPacket> Exchange(SslStream stream, PigeonPacket packet, CancellationToken token)
     {
@@ -892,9 +893,10 @@ internal sealed partial class PigeonService : IDisposable
 
     public void Dispose()
     {
+        if(Interlocked.Exchange(ref disposed,1)!=0)return;
         SetReadingPeer(null);
         stop.Cancel();
         listener?.Stop();
-        identity.Dispose();
+        lock(gate)identity.Dispose();
     }
 }
