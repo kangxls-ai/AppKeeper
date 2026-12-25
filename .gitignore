@@ -8,3 +8,5 @@ AppKeeper.agenda.*
 AppKeeper.agenda-sync.json*
 pigeon-transfer/
 share/
+server/pigeon-relay/build/
+server/pigeon-relay/relay-home/

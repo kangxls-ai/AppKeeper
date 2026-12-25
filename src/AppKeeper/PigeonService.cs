@@ -53,23 +53,29 @@ internal sealed partial class PigeonService : IDisposable
     private string? readingPeer;
     internal event Action? UnreadChanged;
 
-    public PigeonService(string root, bool startNetworking = true, bool startDiscovery = true)
+    public PigeonService(string root, bool startNetworking = true, bool startDiscovery = true, string[]? advertisedAddresses = null)
     {
         this.root = root;
+        relayAddresses = advertisedAddresses;
         statePath = Path.Combine(root, "AppKeeper.pigeon.json");
         staging = Path.Combine(root, "pigeon-transfer");
         data = ModuleFiles.Read<PigeonData>(statePath);
+        NeedsReset = data.Protocol < 2 && (data.Peers.Count > 0 || data.Items.Count > 0);
+        if (!NeedsReset && data.Protocol < 2) { data.Protocol = 2; ModuleFiles.Write(statePath, data); }
         identity = PigeonWire.Identity(Path.Combine(root, "AppKeeper.pigeon.pfx"));
         key = PigeonWire.Fingerprint(identity);
-        if (startNetworking)
+        networkRequested = startNetworking;
+        discoveryRequested = startDiscovery;
+        if (startNetworking && !NeedsReset)
         {
             StartListener();
             if (startDiscovery) _ = Task.Run(() => DiscoveryLoop(stop.Token));
             _ = Task.Run(() => DeliveryLoop(stop.Token));
+            StartRelay();
         }
     }
 
-    public string Warning => string.Join(" · ", new[] { warning, receiveWarning }.Where(s => s.Length > 0));
+    public string Warning => string.Join(" · ", new[] { warning, receiveWarning, RelayStatus, NeedsReset ? "飞鸽传书已升级，请确认清空旧配对和聊天记录后启用。已下载文件保留。" : "" }.Where(s => s.Length > 0));
     public string ConnectionIssue(string peer) => connectionIssues.GetValueOrDefault(peer, "");
 
     private void ConnectionFailed(string peer, Exception error)
@@ -160,6 +166,7 @@ internal sealed partial class PigeonService : IDisposable
 
     public void Configure(int port, string share, long limit, PigeonPeer? peer = null)
     {
+        if(peer!=null)directFailed.TryRemove(peer.Key,out _);
         if (port is < 1 or > 65535 or DiscoveryPort || limit < 0)
             throw new ArgumentException("通信端口或自动接收上限无效。");
         var directory = Path.GetFullPath(share, root);
@@ -196,21 +203,21 @@ internal sealed partial class PigeonService : IDisposable
     {
         var ip = Address(address, port);
 
+        if (NeedsReset) throw new InvalidOperationException("请先确认升级清理。");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
-        using var client = new TcpClient(AddressFamily.InterNetwork);
-        using var abort = timeout.Token.Register(client.Dispose);
-        await client.ConnectAsync(ip, port, timeout.Token);
-        using var stream = PigeonWire.Encrypted(client.GetStream(), expected);
-        await Authenticate(stream, timeout.Token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var offer = new PigeonPeer(expected ?? "", "设备", ip.ToString(), port, "outgoing", auto);
+        var connection = await Connect(offer, timeout.Token);
+        using var client = connection.Client; using var stream = connection.Stream;
         var fingerprint = PigeonWire.Fingerprint(stream.RemoteCertificate!);
         if (fingerprint == key)
             throw new InvalidOperationException("无法与本机配对。");
-        var answer = await Exchange(stream, new("pair", Name: Environment.MachineName, Port: Settings.Port), timeout.Token);
+        var secret = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        var answer = await Exchange(stream, new("pair", Name: Environment.MachineName, Port: Settings.Port, Secret: secret), timeout.Token);
         if (answer.Op is not ("pending" or "paired"))
             throw new InvalidOperationException("对方未接受配对请求。");
         var peer = new PigeonPeer(fingerprint, CleanName(answer.Name), ip.ToString(), port,
-            answer.Op == "paired" ? "paired" : "outgoing", auto);
+            answer.Op == "paired" ? "paired" : "outgoing", auto, Secret: secret);
         Edit(d => Replace(d.Peers, p => p.Key == peer.Key, peer));
         return peer;
     }
@@ -315,7 +322,7 @@ internal sealed partial class PigeonService : IDisposable
         }
     }
 
-    public void Retry(Guid id) => SetState(id, "queued");
+    public void Retry(Guid id) { var old=HistoryAll().FirstOrDefault(i=>i.Id==id);if(old is { Kind:"text",State:"expired" }) { SendText(old.Peer,old.Value);return; } SetState(id,"queued"); }
 
     public void ClearHistory(string peer)
     {
@@ -352,11 +359,12 @@ internal sealed partial class PigeonService : IDisposable
         lock (gate)
         {
             var previousUnread = PigeonUnread.Counts(data);
-            var snapshot = new PigeonData { Port = data.Port, Share = data.Share,
+            var snapshot = new PigeonData { Protocol = data.Protocol, Relay = data.Relay, Port = data.Port, Share = data.Share,
                 AutoLimit = data.AutoLimit, Peers = [..data.Peers], Items = [..data.Items] };
             action(snapshot);
             ModuleFiles.Write(statePath, snapshot);
             data.Port = snapshot.Port;
+            data.Protocol = snapshot.Protocol; data.Relay = snapshot.Relay;
             data.Share = snapshot.Share;
             data.AutoLimit = snapshot.AutoLimit;
             data.Peers = snapshot.Peers;
@@ -421,7 +429,7 @@ internal sealed partial class PigeonService : IDisposable
         }
     }
 
-    private async Task Serve(TcpClient client, CancellationToken token)
+    private async Task Serve(TcpClient client, CancellationToken token, Stream? transport = null, string? relaySender = null)
     {
         using (client)
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(token))
@@ -430,7 +438,7 @@ internal sealed partial class PigeonService : IDisposable
             {
                 timeout.CancelAfter(TimeSpan.FromSeconds(12));
                 using var abort = timeout.Token.Register(client.Dispose);
-                using var stream = PigeonWire.Encrypted(client.GetStream());
+                using var stream = PigeonWire.Encrypted(transport ?? client.GetStream(), relaySender);
                 await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
                 {
                     ServerCertificate = identity, ClientCertificateRequired = true,
@@ -442,10 +450,10 @@ internal sealed partial class PigeonService : IDisposable
                 var peer = Peers().FirstOrDefault(item => item.Key == remote);
                 if (packet.Op == "pair")
                 {
-                    if (peer == null && packet.Port is > 0 and <= 65535 && Peers().Length < 256 &&
+                    if (peer == null && ValidSecret(packet.Secret) && packet.Port is > 0 and <= 65535 && Peers().Length < 256 &&
                         client.Client.RemoteEndPoint is IPEndPoint endpoint)
                     {
-                        peer = new(remote, CleanName(packet.Name), endpoint.Address.ToString(), packet.Port, "incoming", false, packet.Transport=="pull-v1");
+                        peer = new(remote, CleanName(packet.Name), relaySender == null ? endpoint.Address.ToString() : RelayAddress(remote), packet.Port, "incoming", false, packet.Transport=="pull-v1", packet.Secret);
                         var request = peer;
                         Edit(d => { if (!d.Peers.Any(item => item.Key == remote)) d.Peers.Add(request); });
                     }
@@ -462,8 +470,9 @@ internal sealed partial class PigeonService : IDisposable
                     }
                     // Learn only after mutual TLS and pairing. Never trust a UDP announcement
                     // or a TCP source port as the peer's listening endpoint.
-                    RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);
+                    if(relaySender == null) RememberEndpoint(remote, client.Client.RemoteEndPoint as IPEndPoint, packet.Op == "ping" ? packet.Port : 0);
                     online[remote] = DateTimeOffset.UtcNow;
+                    route[remote] = relaySender == null ? "局域网直连" : "服务器转发";
                     if (packet.Op == "pull")
                         await PullMessage(stream,peer,timeout);
                     else if (packet.Op == "offer")
@@ -639,7 +648,7 @@ internal sealed partial class PigeonService : IDisposable
         {
             if (peer.State == "outgoing")
             {
-                var answer = await Request(peer, new("pair", Name: Environment.MachineName, Port: Settings.Port), token);
+                var answer = await Request(peer, new("pair", Name: Environment.MachineName, Port: Settings.Port, Secret: peer.Secret), token);
                 if (answer.Op is "paired" or "rejected")
                     ChangePeer(peer.Key, p => p with { State = answer.Op });
                 return;
@@ -745,7 +754,7 @@ internal sealed partial class PigeonService : IDisposable
     private async Task<PigeonPacket> Request(PigeonPeer peer, PigeonPacket packet, CancellationToken token)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
-        timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        timeout.CancelAfter(TimeSpan.FromSeconds(RelayConfig.Enabled ? 30 : 15));
         var connection = await Connect(peer, timeout.Token);
         using var client = connection.Client; using var stream = connection.Stream;
         using var abort = timeout.Token.Register(client.Dispose);
@@ -762,26 +771,30 @@ internal sealed partial class PigeonService : IDisposable
         var current = Peers().FirstOrDefault(p => p.Key == peer.Key) ?? peer;
         var known = Discovered().FirstOrDefault(p => p.Computer.Key == peer.Key);
         var targets = new[] { (current.Address, current.Port) }.ToList();
+        if(relayDevices.TryGetValue(peer.Key,out var advertised)&&int.TryParse(advertised.GetValueOrDefault("port"),out var relayPort))
+            targets.AddRange(advertised.GetValueOrDefault("hosts","").Split(',').Where(h=>IPAddress.TryParse(h,out var ip)&&!IPAddress.Any.Equals(ip)).Take(8).Select(h=>(h,relayPort)));
+        targets=targets.Distinct().Take(8).ToList();
         var hintKey = peer.Key + "|" + known?.Address + "|" + known?.Computer.Port;
         if (known != null && (!failedHints.TryGetValue(hintKey, out var failedAt) || DateTimeOffset.UtcNow-failedAt>TimeSpan.FromSeconds(30)) && !targets.Contains((known.Address, known.Computer.Port)))
             targets.Insert(0, (known.Address, known.Computer.Port));
         Exception? failure = null;
+        if(RelayConfig.Enabled&&directFailed.TryGetValue(peer.Key,out var failed)&&DateTimeOffset.UtcNow-failed<TimeSpan.FromSeconds(10))targets.Clear();
         foreach (var target in targets)
         {
             token.ThrowIfCancellationRequested();
             var client = new TcpClient(AddressFamily.InterNetwork);
             SslStream? stream = null;
             using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token);
-            attempt.CancelAfter(TimeSpan.FromSeconds(targets.Count > 1 ? 3 : 7));
+            attempt.CancelAfter(TimeSpan.FromSeconds(RelayConfig.Enabled ? 2 : targets.Count > 1 ? 3 : 7));
             using var abort = attempt.Token.Register(client.Dispose);
             try
             {
                 await client.ConnectAsync(target.Item1, target.Item2, attempt.Token);
-                stream = PigeonWire.Encrypted(client.GetStream(), peer.Key);
+                stream = PigeonWire.Encrypted(client.GetStream(), peer.Key.Length==64 ? peer.Key : null);
                 await Authenticate(stream, attempt.Token);
                 attempt.Token.ThrowIfCancellationRequested();
                 if(known != null && target == (known.Address, known.Computer.Port))failedHints.TryRemove(hintKey,out _);
-                return (client, stream);
+                directFailed.TryRemove(peer.Key,out _);route[peer.Key]="局域网直连";return (client, stream);
             }
             catch (Exception error) when (error is IOException or SocketException or AuthenticationException or OperationCanceledException or ObjectDisposedException)
             {
@@ -791,7 +804,13 @@ internal sealed partial class PigeonService : IDisposable
                 if (token.IsCancellationRequested) throw new OperationCanceledException(token);
             }
         }
-        throw new IOException("无法建立已配对电脑的认证连接。", failure);
+        if(RelayConfig.Enabled && peer.Key.Length==64) {
+            if(targets.Count>0)directFailed[peer.Key]=DateTimeOffset.UtcNow;
+            var connection=await RelayTunnel(peer.Key,token);
+            try { var stream=PigeonWire.Encrypted(connection.Stream,peer.Key); await Authenticate(stream,token); route[peer.Key]="服务器转发";return(connection.Client,stream); }
+            catch { connection.Stream.Dispose();connection.Client.Dispose();throw; }
+        }
+        throw new IOException("无法连接对方的 IP / 端口。请检查 Windows 防火墙专用网络权限，以及 Wi-Fi 与有线网络是否互通。", failure);
     }
     private Task Authenticate(SslStream stream, CancellationToken token) => stream.AuthenticateAsClientAsync(PigeonWire.ClientOptions(identity), token);
 

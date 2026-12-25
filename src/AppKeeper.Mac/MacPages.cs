@@ -43,8 +43,9 @@ internal sealed partial class MacWindow
     }
     private void Pigeon()
     {
+        if(pigeon.NeedsReset){host.Content=new StackPanel{Spacing=14,Children={T("升级飞鸽传书",24),T("新版需要清空旧配对及全部聊天记录，之后重新配对。已下载文件保留。",14),B("确认清空并启用新版",()=>_=Safe(async()=>{if(await Dialog("确认通信升级",[T("清空旧配对和全部聊天记录？已下载的文件保留。")])){pigeon.ResetProtocol();Pigeon();}}))}};return;}
         peer=null;chatHistoryScroll=null;peerList=new StackPanel{Spacing=7};chatHost=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch,Content=T("选择一台电脑查看消息；打开菜单不会清除未读。",14)};
-        var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("手机扫码配对",()=>_=Safe(MobilePairing)));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));
+        var toolbar=new WrapPanel();toolbar.Children.Add(B("＋ 手动添加",()=>_=Safe(()=>PairComputer(null))));toolbar.Children.Add(B("手机扫码配对",()=>_=Safe(MobilePairing)));toolbar.Children.Add(B("传书设置",()=>_=Safe(PigeonSettings)));toolbar.Children.Add(B("转发服务器",()=>_=Safe(RelaySettings)));toolbar.Children.Add(B("跨网络配对",()=>_=Safe(RelayPair)));
         var content=new Grid{RowDefinitions=new RowDefinitions("Auto,Auto,Auto,*")};content.Children.Add(T("飞鸽传书",24));Grid.SetRow(toolbar,1);content.Children.Add(toolbar);pigeonConnectionNotice=T("",12);Grid.SetRow(pigeonConnectionNotice,2);content.Children.Add(pigeonConnectionNotice);
         peerPane=Scroll(peerList);
         var layout=new Grid();
@@ -89,7 +90,7 @@ internal sealed partial class MacWindow
         {
             var unread=pigeon.UnreadCounts();peerList.Children.Clear();
             var issue=peer==null?"":pigeon.ConnectionIssue(peer);if(pigeonConnectionNotice!=null){pigeonConnectionNotice.Text=string.Join(" · ",new[]{pigeon.Warning,issue}.Where(s=>s.Length>0));pigeonConnectionNotice.IsVisible=pigeonConnectionNotice.Text.Length>0;}
-            foreach(var computer in pigeon.Peers())peerList.Children.Add(B(computer.Name+"\n"+(computer.State=="paired"?(pigeon.Online(computer.Key)?"在线 · 直连":"离线 · 可排队"):computer.State=="incoming"?"配对请求":"等待确认")+(unread.GetValueOrDefault(computer.Key)>0?$" 🔴{PigeonUnread.Label(unread[computer.Key])}":""),()=>_=Safe(()=>ChoosePeer(computer))));
+            foreach(var computer in pigeon.Peers())peerList.Children.Add(B(computer.Name+"\n"+(computer.State=="paired"?(pigeon.Online(computer.Key)?"在线 · "+pigeon.Route(computer.Key):"离线 · 可排队"):computer.State=="incoming"?"配对请求":"等待确认")+(unread.GetValueOrDefault(computer.Key)>0?$" 🔴{PigeonUnread.Label(unread[computer.Key])}":""),()=>_=Safe(()=>ChoosePeer(computer))));
             foreach(var found in pigeon.Discovered().Where(d=>!pigeon.Peers().Any(p=>p.Key==d.Computer.Key)))peerList.Children.Add(B(found.Computer.Name+"\n局域网发现",()=>_=Safe(()=>PairComputer(found))));
             if(peerList.Children.Count==0)peerList.Children.Add(T("暂无电脑，可手动添加。",12));
             if(peer==null||chatMessages==null)return;
@@ -127,7 +128,7 @@ internal sealed partial class MacWindow
         body.Children.Add(T($"{item.At.ToLocalTime():MM-dd HH:mm} · {caption}"+(item.Size>0?$" · {item.Progress}/{item.Size} 字节":""),11));
         var buttons=new WrapPanel();if(item.State=="pending"){buttons.Children.Add(B("接收",()=>{pigeon.Answer(item.Id,true);RefreshChat();}));buttons.Children.Add(B("拒绝",()=>{pigeon.Answer(item.Id,false);RefreshChat();}));}
         if(item.Kind=="file"&&item.State is "queued" or "receiving")buttons.Children.Add(B("取消",()=>{pigeon.Cancel(item.Id);RefreshChat();}));
-        if(item.State=="failed")buttons.Children.Add(B("重试",()=>{pigeon.Retry(item.Id);RefreshChat();}));
+        if(item.State is "failed" or "expired")buttons.Children.Add(B(item.State=="expired"?"未送达，已过期 · 重发":"重试",()=>{pigeon.Retry(item.Id);RefreshChat();}));
         if(item.LocalFile is {} path)buttons.Children.Add(B("打开所在位置",()=>MacPlatform.Open(path,true)));body.Children.Add(buttons);
         var border=new Border{Child=body,Background=Soft,CornerRadius=new CornerRadius(10),Padding=new Thickness(10),Margin=new Thickness(item.Outgoing?20:0,0,item.Outgoing?0:20,0),Tag=item};
         var menu=new ContextMenu();menu.Items.Add(Menu(item.Kind=="text"?"复制全文":"复制文件",()=>_=Safe(async()=>{if(item.Kind=="text")await Clipboard!.SetTextAsync(item.Value);else{if(item.LocalFile is not {} f||!File.Exists(f))throw new IOException("文件尚未接收完成或已移动 / 删除。");await MacPlatform.Native("--copy-file",f);}})));

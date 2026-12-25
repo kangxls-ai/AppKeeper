@@ -54,6 +54,9 @@ internal sealed partial class PigeonPage : UserControl
         toolbar.Children.Add(ModuleUi.Button("＋ 手动添加", () => Pair()));
         toolbar.Children.Add(ModuleUi.Button("手机扫码配对", MobilePairing));
         toolbar.Children.Add(ModuleUi.Button("传书设置", Settings));
+        toolbar.Children.Add(ModuleUi.Button("转发服务器", RelaySettings));
+        toolbar.Children.Add(ModuleUi.Button("跨网络配对", RelayPair));
+        if(service.NeedsReset)toolbar.Children.Add(ModuleUi.Button("确认通信升级",ResetPigeon));
         layout.Children.Add(toolbar);
         body.ColumnDefinitions.Add(new ColumnDefinition());
         body.ColumnDefinitions.Add(new ColumnDefinition());
@@ -216,7 +219,7 @@ internal sealed partial class PigeonPage : UserControl
 
     private void Refresh()
     {
-        var peers = service.Peers();
+        var peers = service.NeedsReset ? [] : service.Peers();
         var current = peers.FirstOrDefault(peer => peer.Key == selected);
         var paired = current?.State == "paired";
         var online = paired && service.Online(current!.Key);
@@ -256,7 +259,7 @@ internal sealed partial class PigeonPage : UserControl
         var unread = service.UnreadCounts();
         var nearby = service.Discovered().Where(peer => !peers.Any(known => known.Key == peer.Computer.Key))
             .OrderBy(peer => peer.Computer.Name).ToArray();
-        var stamp = selected + string.Join("|", peers.Select(peer => $"{peer.Key}{peer.State}{service.Online(peer.Key)}:{unread.GetValueOrDefault(peer.Key)}")
+        var stamp = selected + string.Join("|", peers.Select(peer => $"{peer.Key}{peer.State}{service.Online(peer.Key)}:{service.Route(peer.Key)}:{unread.GetValueOrDefault(peer.Key)}")
             .Concat(nearby.Select(peer => $"{peer.Computer.Key}{peer.Address}{peer.Computer.Port}")));
         if (stamp != listStamp)
         {
@@ -306,7 +309,7 @@ internal sealed partial class PigeonPage : UserControl
 
     private string PeerState(PigeonPeer peer) => peer.State switch
     {
-        "paired" => service.Online(peer.Key) ? "在线 · 直连" : "离线 · 可排队发送",
+        "paired" => service.Online(peer.Key) ? "在线 · " + service.Route(peer.Key) : "离线 · 可排队发送",
         "incoming" => "收到配对请求",
         "outgoing" => "等待确认 · 校验码 " + service.Code(peer),
         _ => "未配对"
@@ -365,6 +368,7 @@ internal sealed partial class PigeonPage : UserControl
             "receiving" => "等待重连或正在接收",
             "saved" => "已接收",
             "sent" => "已送达",
+            "expired" => "未送达，已过期 · 点击重发",
             "cancelled" or "cancelling" => "已取消",
             "failed" => "源文件已变动或不可用",
             "rejected" => "已拒绝",
@@ -385,7 +389,7 @@ internal sealed partial class PigeonPage : UserControl
         }
         if (item.Kind == "file" && item.State is "queued" or "receiving")
             controls.Children.Add(ModuleUi.Button("取消", () => Action(() => service.Cancel(item.Id))));
-        if (item.State == "failed")
+        if (item.State is "failed" or "expired")
             controls.Children.Add(ModuleUi.Button("重试", () => Action(() => service.Retry(item.Id))));
         if (item.LocalFile is { } path)
         {

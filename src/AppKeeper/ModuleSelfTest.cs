@@ -52,8 +52,8 @@ internal static class ModuleSelfTest
         var aPort = Port();
         int bPort;
         do { bPort = Port(); } while (bPort == aPort);
-        ModuleFiles.Write(Path.Combine(aDir, "AppKeeper.pigeon.json"), new PigeonData { Port = aPort });
-        ModuleFiles.Write(Path.Combine(bDir, "AppKeeper.pigeon.json"), new PigeonData { Port = bPort });
+        ModuleFiles.Write(Path.Combine(aDir, "AppKeeper.pigeon.json"), new PigeonData { Protocol=2, Port = aPort });
+        ModuleFiles.Write(Path.Combine(bDir, "AppKeeper.pigeon.json"), new PigeonData { Protocol=2, Port = bPort });
         using var a = new PigeonService(aDir);
         string bKey;
         using (var b = new PigeonService(bDir))
@@ -185,9 +185,9 @@ internal static class ModuleSelfTest
         var aKey = PigeonWire.Fingerprint(aIdentity); var bKey = PigeonWire.Fingerprint(bIdentity);
         var aPort = Port(); int bPort; do { bPort = Port(); } while (bPort == aPort);
         int oldPort; do { oldPort = Port(); } while (oldPort == aPort || oldPort == bPort);
-        ModuleFiles.Write(Path.Combine(aDir, "AppKeeper.pigeon.json"), new PigeonData { Port = aPort,
+        ModuleFiles.Write(Path.Combine(aDir, "AppKeeper.pigeon.json"), new PigeonData { Protocol=2, Port = aPort,
             Peers = [new(bKey, "移动后的 Mac", "127.0.0.2", oldPort, "paired", true)] });
-        ModuleFiles.Write(Path.Combine(bDir, "AppKeeper.pigeon.json"), new PigeonData { Port = bPort,
+        ModuleFiles.Write(Path.Combine(bDir, "AppKeeper.pigeon.json"), new PigeonData { Protocol=2, Port = bPort,
             Peers = [new(aKey, "Windows", "127.0.0.1", aPort, "paired", true)] });
         using var a = new PigeonService(aDir, startDiscovery: false);
         a.SendText(bKey, "旧地址上的排队消息");
@@ -252,7 +252,7 @@ internal static class ModuleSelfTest
         var serverRoot=Directory.CreateDirectory(Path.Combine(root,"pull-server")).FullName;var phoneRoot=Directory.CreateDirectory(Path.Combine(root,"pull-phone")).FullName;
         using var serverIdentity=PigeonWire.Identity(Path.Combine(serverRoot,"AppKeeper.pigeon.pfx"));using var phoneIdentity=PigeonWire.Identity(Path.Combine(phoneRoot,"phone.pfx"));
         var serverKey=PigeonWire.Fingerprint(serverIdentity);var phoneKey=PigeonWire.Fingerprint(phoneIdentity);var port=Port();
-        ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false)]});
+        ModuleFiles.Write(Path.Combine(serverRoot,"AppKeeper.pigeon.json"),new PigeonData{Protocol=2,Port=port,Peers=[new(phoneKey,"手机","127.0.0.1",1,"paired",false)]});
         using var service=new PigeonService(serverRoot,startDiscovery:false);using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(20));
         using(var qr=System.Text.Json.JsonDocument.Parse(service.MobilePairingOffer("127.0.0.1")))
         {
